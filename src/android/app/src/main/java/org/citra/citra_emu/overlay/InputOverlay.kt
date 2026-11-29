@@ -107,7 +107,6 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
                 (if(EmulationMenuSettings.joystickRelCenter) 64 else 0) or 128 or
                 (if(preferences.getBoolean("ReMaskedTouchHud",true)) 256 else 0)
             }
-            override fun enabled(value: Boolean) { EmulationMenuSettings.showOverlay=value; invalidate() }
             override fun hud(anchors: FloatArray, enabled: Boolean) {
                 NativeLibrary.setReMaskedTouchHud(anchors, enabled)
             }
@@ -886,6 +885,12 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
             fitFaceButtons()
         }
         invalidate()
+    }
+
+    fun setTouchControlsEnabled(enabled: Boolean) {
+        EmulationMenuSettings.showOverlay = enabled
+        if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION) remaskedTouch.refreshVisibility()
+        else refreshControls()
     }
 
     private fun saveControlPosition(sharedPrefsId: Int, x: Int, y: Int, orientation: String) {

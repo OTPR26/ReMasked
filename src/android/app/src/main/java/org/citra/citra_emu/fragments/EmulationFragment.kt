@@ -613,9 +613,9 @@ class EmulationFragment :
         when(kind) {
             1 -> org.citra.citra_emu.utils.DekuiAndroidMenu.begin(value)
             2 -> org.citra.citra_emu.utils.DekuiAndroidMenu.cancel()
-            3 -> { EmulationMenuSettings.showOverlay=value!=0; binding.surfaceInputOverlay.refreshControls() }
+            3 -> binding.surfaceInputOverlay.setTouchControlsEnabled(value!=0)
             4 -> {
-                EmulationMenuSettings.showOverlay=true;binding.surfaceInputOverlay.refreshControls()
+                binding.surfaceInputOverlay.setTouchControlsEnabled(true)
                 NativeLibrary.closeDekuiSettings();editControlsPlacement()
             }
             5 -> showToggleControlsDialog()
@@ -880,8 +880,7 @@ class EmulationFragment :
         popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
                 R.id.menu_show_overlay -> {
-                    EmulationMenuSettings.showOverlay = !EmulationMenuSettings.showOverlay
-                    binding.surfaceInputOverlay.refreshControls()
+                    binding.surfaceInputOverlay.setTouchControlsEnabled(!EmulationMenuSettings.showOverlay)
                     true
                 }
 

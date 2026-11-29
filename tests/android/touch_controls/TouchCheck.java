@@ -81,11 +81,18 @@ public class TouchCheck extends Instrumentation {
         check(toggle!=null,"The quick-hide dot is visible while touch controls are on");
         event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{toggle.centerX()},new float[]{toggle.centerY()});
         draw(v,image);
-        check((b.bits&4)==0&&buttonBounds(v,"◉")==null,"Quick hide removes the controls and dot");
+        check((b.bits&4)!=0&&buttonBounds(v,"◉")!=null&&buttonBounds(v,"Start")==null,
+            "Quick hide keeps the dot and master setting enabled");
+        v.refresh();draw(v,image);
+        check(buttonBounds(v,"Start")==null,"Refreshing the layout keeps controls temporarily hidden");
         event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{toggle.centerX()},new float[]{toggle.centerY()});
-        check((b.bits&4)==0,"The hidden dot has no touch target");
-        b.enabled(true);v.refresh();draw(v,image);
-        check(buttonBounds(v,"◉")!=null,"Enabling touch controls restores the dot");
+        check(buttonBounds(v,"Start")!=null,"The dot can show the controls again");
+        b.enabled(false);v.refreshVisibility();draw(v,image);
+        check(buttonBounds(v,"◉")==null&&buttonBounds(v,"Start")==null,"Settings off removes the dot and controls");
+        event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{toggle.centerX()},new float[]{toggle.centerY()});
+        check(buttonBounds(v,"Start")==null,"The hidden dot has no touch target");
+        b.enabled(true);v.refreshVisibility();draw(v,image);
+        check(buttonBounds(v,"◉")!=null&&buttonBounds(v,"Start")!=null,"Settings on restores the dot and controls");
         check(b.hud,"HUD overlay enabled");
         check(b.anchors.length==30,"Independent anchors for all four D-pad directions");
         for(int i=0;i<10;i++){check(b.anchors[i*3]>0&&b.anchors[i*3]<1,"X anchor fits screen");check(b.anchors[i*3+1]>0&&b.anchors[i*3+1]<1,"Y anchor fits screen");}

@@ -21,7 +21,7 @@ import java.util.ArrayList;
 public final class ReMaskedTouchControls extends View {
     public interface Bridge {
         void button(int id, boolean down); void axis(int id, int value);
-        float opacity(); float size(); int state(); void enabled(boolean value);
+        float opacity(); float size(); int state();
         void hud(float[] anchors, boolean enabled);
     }
     private final Bridge bridge;
@@ -36,7 +36,6 @@ public final class ReMaskedTouchControls extends View {
     private float opacity(){return bridge.opacity();}
     private float size(){return bridge.size();}
     private int state(){return bridge.state();}
-    private void enabled(boolean value){bridge.enabled(value);}
     private void displayMetrics(float density,float height){}
     public void setEditing(boolean value){cancelInputs();editing=value;editingControl=null;layoutControls();}
     public void resetPlacement(){
@@ -46,6 +45,8 @@ public final class ReMaskedTouchControls extends View {
         edit.apply();refresh();
     }
     public void refresh(){cancelInputs();lastState=-1;owner.invalidate();}
+    public void refreshVisibility(){temporarilyHidden=false;refresh();}
+    private boolean controlsVisible(){return controlsEnabled&&!temporarilyHidden;}
     private void publishHud(){
         float[] anchors=new float[10*3];
         for(Control c:controls){
@@ -54,12 +55,13 @@ public final class ReMaskedTouchControls extends View {
             float x=c.bounds.centerX(), y=c.bounds.centerY(), diameter=Math.min(c.bounds.width(),c.bounds.height());
             anchors[slot*3]=x/getWidth();anchors[slot*3+1]=y/getHeight();anchors[slot*3+2]=diameter/getWidth();
         }
-        bridge.hud(anchors,itemIcons&&shown&&!editing);
+        bridge.hud(anchors,itemIcons&&controlsVisible()&&!editing);
     }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<Control> controls=new ArrayList<>();
     private final SparseArray<Control> fingers=new SparseArray<>();
-    private boolean menu=true, shown=true, ready=false, editor=false, floating=true, extras=false, itemIcons=false;
+    private boolean menu=true, controlsEnabled=false, ready=false, editor=false, floating=true, extras=false, itemIcons=false;
+    private boolean temporarilyHidden=false;
     private int faceLayout=0, castMode=0;
     private float controlSize=1;
     private float unit=1, left=0, right=0, bottom=0, top=0;
@@ -169,7 +171,7 @@ public final class ReMaskedTouchControls extends View {
             layoutCastControls(w,h);
             return;
         }
-        if(shown) {
+        if(controlsVisible()) {
             final float shoulderWidth=63*unit, shoulderHeight=34.5f*unit, shoulderGap=10*unit;
             final float rightShoulder=w-right-shoulderWidth;
             final float bumperY=extras ? top+shoulderHeight+shoulderGap : top;
@@ -225,7 +227,7 @@ public final class ReMaskedTouchControls extends View {
             for(Control c:controls)if(c.shape==3)c.bounds.offset(dx,dy);
         }}
         publishHud();
-        if(shown)add(-1,"◉",w-right-30*unit,h-bottom-30*unit,30*unit,30*unit,0);
+        if(controlsEnabled)add(-1,"◉",w-right-30*unit,h-bottom-30*unit,30*unit,30*unit,0);
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh) {cancelInputs();try{displayMetrics(getResources().getDisplayMetrics().density,h);}catch(UnsatisfiedLinkError ignored){}layoutControls();}
     @Override protected void onDraw(Canvas canvas) {
@@ -236,7 +238,10 @@ public final class ReMaskedTouchControls extends View {
             if(current!=lastState || controlSize!=scale) {
                 displayMetrics(getResources().getDisplayMetrics().density,getHeight());
                 castMode=(current>>9)&3;itemIcons=(current&256)!=0;extras=(current&128)!=0;controlSize=scale;editor=(current&32)!=0;floating=(current&64)!=0;faceLayout=(current>>3)&3;
-                cancelInputs();lastState=current;ready=(current&1)!=0;menu=(current&2)!=0;shown=(current&4)!=0;layoutControls();
+                cancelInputs();lastState=current;ready=(current&1)!=0;menu=(current&2)!=0;
+                controlsEnabled=(current&4)!=0;
+                if(!controlsEnabled)temporarilyHidden=false;
+                layoutControls();
             }
         } catch(UnsatisfiedLinkError notLoaded) {owner.postInvalidateOnAnimation();return;}
         if(!ready||editor)return;
@@ -315,7 +320,7 @@ public final class ReMaskedTouchControls extends View {
             for(Control c:controls)if(c.shape!=2&&c.pointer<0&&c.bounds.contains(x,y)){chosen=c;break;}
             if(chosen==null)for(Control c:controls)if(c.shape==2&&c.pointer<0&&c.bounds.contains(x,y)&&!(menu&&y<getHeight()*.72f)){chosen=c;break;}
             if(chosen==null)return fingers.size()>0;
-            if(chosen.id==-1){cancelInputs();enabled(!shown);shown=!shown;layoutControls();return true;}
+            if(chosen.id==-1){cancelInputs();temporarilyHidden=!temporarilyHidden;layoutControls();owner.invalidate();return true;}
             chosen.pointer=id;chosen.down=true;fingers.put(id,chosen);
             if(chosen.shape==2){chosen.cx=(floating||chosen.id!=0)?x:(chosen.id==0?left+75*unit:getWidth()-right-75*unit);chosen.cy=(floating||chosen.id!=0)?y:getHeight()-bottom-75*unit;chosen.move(x,y);}
             else if(chosen.id>=100)axis(chosen.id-100,32767);else button(chosen.id,true);
