@@ -1268,18 +1268,23 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
             Layout::SingleFrameLayout(layout.width, layout.height, false, !layout.is_rotated)
                 .top_screen;
     }
+    // Explicit Android aspect ratios already define the viewport. The authored
+    // 16:9 fit is only needed for the legacy default on a shared display.
+    const bool fit_authored_aspect =
+        !dedicated_top && Settings::values.aspect_ratio.GetValue() == Settings::AspectRatio::Default;
 #else
     constexpr bool casting = false;
-    constexpr bool dedicated_top = false;
+    constexpr bool fit_authored_aspect = true;
 #endif
     if (!casting || isSecondaryWindow) {
         MM3D::Widescreen::UpdateLayoutSupport(!isSecondaryWindow || casting,
             layout.top_screen_enabled && AllowsWidescreenExpansion(), layout.is_rotated,
             layout.render_3d_mode==Settings::StereoRenderOption::Off);
     }
-    if(wide_supported && !dedicated_top && MM3D::Widescreen::enabled.load())
-        layout.top_screen=MM3D::Widescreen::FitTop(layout.top_screen,layout.bottom_screen,
-            layout.width,layout.bottom_screen_enabled);
+    if (wide_supported && fit_authored_aspect && MM3D::Widescreen::enabled.load()) {
+        layout.top_screen = MM3D::Widescreen::FitTop(layout.top_screen, layout.bottom_screen,
+                                                    layout.width, layout.bottom_screen_enabled);
+    }
     if(wide_supported&&MM3D::ScreenShrink::native_normalized.load())
         layout.top_screen=MM3D::ScreenShrink::Bounds(layout.top_screen,
             MM3D::ScreenShrink::presentation_scale.load());
