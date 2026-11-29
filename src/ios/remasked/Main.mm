@@ -155,6 +155,10 @@ static void LoadGamePreferences() {
 constexpr int MaxInternalResolutionScale = 6;
 constexpr int DefaultResolutionPreference = TARGET_OS_TV ? 2 : 0;
 #if TARGET_OS_TV
+constexpr int TVDisplay60FPS = 0;
+constexpr int TVDisplay30FPS = 1;
+constexpr int DefaultTVDisplayRate = TVDisplay30FPS;
+
 static NSURL* TVTestContent() {
     return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"LocalTestContent" isDirectory:YES];
 }
@@ -1729,7 +1733,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     [self showTouch];
     self.screen.preferredFramesPerSecond = info.timing.fps > 0 ? std::clamp((int)lround(info.timing.fps),30,60) : 60;
 #if TARGET_OS_TV
-    self.thirtyFPS = Preference("DisplayFrameRate", 0) == 1;
+    self.thirtyFPS = Preference("DisplayFrameRate", DefaultTVDisplayRate) == TVDisplay30FPS;
     self.controllerUserInteractionEnabled = gameplayController() == nil;
 #endif
     self.screen.paused = NO;
@@ -2014,8 +2018,9 @@ static constexpr std::array<const char*, 13> TouchControlNames{
 #endif
     graphicsTab.Rows.push_back(heading("Display"));
 #if TARGET_OS_TV
-    auto frameRate = PreferenceRow("DisplayFrameRate", "Display frame rate", 0, 0, 1, [self] {
-        self.thirtyFPS = Preference("DisplayFrameRate", 0) == 1;
+    auto frameRate = PreferenceRow("DisplayFrameRate", "Display frame rate", DefaultTVDisplayRate,
+                                   TVDisplay60FPS, TVDisplay30FPS, [self] {
+        self.thirtyFPS = Preference("DisplayFrameRate", DefaultTVDisplayRate) == TVDisplay30FPS;
     });
     frameRate.Kind = Menu::RowKind::Choice;
     frameRate.Choices = {"60 FPS", "30 FPS"};
