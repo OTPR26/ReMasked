@@ -154,7 +154,8 @@ jobs:
           import os, re, shutil, subprocess, zipfile
           from pathlib import Path
           sdk = Path(os.environ['ANDROID_HOME'])/'build-tools/36.1.0'
-          apks = list(Path('src/android/app/build').glob('outputs/apk/vanilla/performance/*.apk'))
+          # assembleVanillaPerformance writes the signed APK to AGP's APK artifact directory.
+          apks = list(Path('src/android/app/build/intermediates/apk/vanilla/performance').glob('*.apk'))
           if len(apks) != 1:
               raise SystemExit('Expected one optimized APK')
           apk = apks[0]

@@ -99,6 +99,13 @@ int main(int argc,char** argv) {
         m.Byte(notebook+0xc,0);
         h.Tick(m,C);
         assert(m.Read(C+12)==P&&m.Read(G+0x34)==0&&m.Read(P+0x78c)==0xa5000101&&!h.context);
+        m.Write(C+8,P);m.Write(C+12,0);m.Write(G+0x34,0x200);
+        h.Tick(m,C);
+        assert(m.Read(C+12)==I&&h.WaitForInventoryCapture(m,C));
+        assert(!h.KeepCapture(m,G+0x11010));
+        std::array<U32,16> r{};
+        r[0]=G+0x11010;h.CaptureCall(m,r,3);
+        assert(r[15]==0x1bb320);
     }
     // Native middle pair, outer edges, editing/Soaring, simultaneous buttons,
     // and in-progress transitions all remain untouched.

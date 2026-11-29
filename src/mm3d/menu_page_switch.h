@@ -52,8 +52,10 @@ template<class M> bool NotebookCodeMatches(M& m) {
 }
 struct Hook {
     U32 context=0,source=0,target=0,target_vtable=0;
+    U32 notebook_return_context=0, notebook_return_game=0;
     unsigned opening_ticks=0,waiting_ticks=0;
     bool preserve_capture=false;
+    bool fresh_inventory_capture=false;
     template<class M> bool PairPending(M& m,U32 ctx) const {
         return context&&ctx==context&&m.Read(ctx+8)==source&&m.Read(ctx+12)==target;
     }
@@ -71,6 +73,9 @@ struct Hook {
         if(!ui||!Pointer(*ui,0x170))return false;
         auto game=m.Read(*ui+0x16c);
         return game&&Pointer(*game,0x11030)&&Byte(m,*game+0x13d)==4&&capture==*game+0x11010;
+    }
+    template<class M> bool WaitForInventoryCapture(M& m,U32 ctx) const {
+        return fresh_inventory_capture && PairPending(m,ctx);
     }
     // Replay the original branches when no page handoff owns this capture.
     // Gear also clears a byte on its graphics owner after Close. Preserve that
@@ -108,6 +113,8 @@ struct Hook {
             if(Byte(m,*notebook+0xc)!=0||!layout||!LayoutNamed(m,*layout,"MenuQuestlist")||!mode)
                 return false;
             m.Write(map+0x78c,*mode&~0x00ff0000u);
+            notebook_return_context=ctx;
+            notebook_return_game=game;
         }
         // Notebook has its own capture lifetime and asynchronous open path.
         m.Write(ctx+12,forward?*notebook:map);
@@ -135,6 +142,10 @@ struct Hook {
            !Pointer(*items,0xc4)||!Pointer(*masks,0xc4)||!Pointer(*gear,0x198)||!Pointer(*map,0x794)||
            m.Read(*items)!=ItemsVtable||m.Read(*masks)!=MasksVtable||
            m.Read(*gear)!=GearVtable||m.Read(*map)!=MapVtable)return;
+        if(notebook_return_context!=ctx||notebook_return_game!=*game||
+           (*current!=*map&&m.Read(0x656b08)!=*current)) {
+            notebook_return_context=notebook_return_game=0;
+        }
         // Gear <- Masks <-> Items -> Map -> Notebook. The middle pair remains native.
         if(*pressed&0xc0f)return;
         if(NotebookTurn(m,ctx,*current,*game,*map,*pressed))return;
@@ -171,7 +182,11 @@ struct Hook {
         // A map opened independently may not own an inventory capture. In that
         // case allow native Items PrepareOpen to create one normally.
         auto capture=m.Read(*game+0x11018);
-        preserve_capture=(capture&&Pointer(*capture,0xb0))||(*current==*gear&&retained_gear_scene);
+        // The Notebook has released the original scene. Let Items run its
+        // native Prepare/Ready sequence even if the old descriptor is present.
+        fresh_inventory_capture=notebook_return_context==ctx&&*current==*map&&target==*items;
+        preserve_capture=!fresh_inventory_capture&&
+            ((capture&&Pointer(*capture,0xb0))||(*current==*gear&&retained_gear_scene));
         context=ctx;source=*current;opening_ticks=1;waiting_ticks=0;
         m.Write(ctx+12,target);
         m.Write(*game+0x34,*pressed&~shoulder); // consume only this pressed edge

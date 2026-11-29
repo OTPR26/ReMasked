@@ -1065,7 +1065,15 @@ public:
                 break;
             case 1: case 2: menu_backdrop.Pause(guest,r[5],r[4],r[1],r[0]);break;
             case 3: menu_backdrop.Release(guest);r[5]=r[0];break;
-            case 4: menu_backdrop.CloseMap(guest,r,menu_page_switch.KeepCapture(guest,MM3D::MenuBackdrop::Hook::Game(guest,r[1])+0x11010));break;
+            case 4: {
+                const auto game=MM3D::MenuBackdrop::Hook::Game(guest,r[1]);
+                const bool keep_capture=game&&
+                    (menu_page_switch.KeepCapture(guest,game+0x11010)||
+                     (menu_page_switch.WaitForInventoryCapture(guest,r[1])&&
+                      MM3D::MenuBackdrop::Hook::Ready(guest,game)));
+                menu_backdrop.CloseMap(guest,r,keep_capture);
+                break;
+            }
             case 5: menu_backdrop.GearImageImport(guest,r);break;
             case 6: menu_backdrop.FinishGearPhoto(guest,r);break;
             }
@@ -1107,7 +1115,8 @@ public:
                 menu_page_switch.Tick(guest,r[0],menu_backdrop.HasRetainedCapture()&&menu_backdrop.Active(guest));r[4]=r[0];break;
             case 1:
                 r[14]=MM3D::MenuPageSwitch::PCs[1]+4;
-                if(menu_page_switch.PairPending(guest,r[1]))r[0]=1;
+                if(menu_page_switch.PairPending(guest,r[1])&&
+                   !menu_page_switch.WaitForInventoryCapture(guest,r[1]))r[0]=1;
                 else {r[15]=r[2]&~1u;parent.jit->SetCpsr((parent.jit->Cpsr()&~0x20u)|((r[2]&1u)<<5));}
                 break;
             case 2:
