@@ -77,16 +77,15 @@ public class TouchCheck extends Instrumentation {
         Bridge b=new Bridge();View owner=new View(getContext());
         ReMaskedTouchControls v=new ReMaskedTouchControls(getContext(),owner,prefs,b);
         v.layout(0,0,1920,1080);Bitmap image=Bitmap.createBitmap(1920,1080,Bitmap.Config.ARGB_8888);draw(v,image);
-        android.graphics.RectF select=buttonBounds(v,"Select");
-        check(select!=null,"Select is present in the touch layout");
-        event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{select.centerX()},new float[]{select.centerY()});
-        check(b.buttons[7]&&!b.buttons[4],"Select sends its own action instead of Settings");
-        event(v,MotionEvent.ACTION_UP,new int[]{0},new float[]{select.centerX()},new float[]{select.centerY()});
-        check(!b.buttons[7],"Select releases on touch up");
-        prefs.edit().putBoolean("buttonToggle9",false).commit();v.refresh();draw(v,image);
-        check(buttonBounds(v,"Select")==null,"Select respects its visibility preference");
-        prefs.edit().putBoolean("buttonToggle9",true).commit();v.refresh();draw(v,image);
-        check(buttonBounds(v,"Select")!=null,"Select can be enabled again");
+        android.graphics.RectF toggle=buttonBounds(v,"◉");
+        check(toggle!=null,"The quick-hide dot is visible while touch controls are on");
+        event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{toggle.centerX()},new float[]{toggle.centerY()});
+        draw(v,image);
+        check((b.bits&4)==0&&buttonBounds(v,"◉")==null,"Quick hide removes the controls and dot");
+        event(v,MotionEvent.ACTION_DOWN,new int[]{0},new float[]{toggle.centerX()},new float[]{toggle.centerY()});
+        check((b.bits&4)==0,"The hidden dot has no touch target");
+        b.enabled(true);v.refresh();draw(v,image);
+        check(buttonBounds(v,"◉")!=null,"Enabling touch controls restores the dot");
         check(b.hud,"HUD overlay enabled");
         check(b.anchors.length==30,"Independent anchors for all four D-pad directions");
         for(int i=0;i<10;i++){check(b.anchors[i*3]>0&&b.anchors[i*3]<1,"X anchor fits screen");check(b.anchors[i*3+1]>0&&b.anchors[i*3+1]<1,"Y anchor fits screen");}
@@ -114,7 +113,8 @@ public class TouchCheck extends Instrumentation {
         v.resetPlacement();draw(v,image);check(Math.abs(b.anchors[0]-before)<.001,"Reset restores designed layout");
         for(int style=0;style<3;style++){b.bits=(b.bits&~24)|(style<<3);v.refresh();draw(v,image);check(b.hud,"All layouts publish HUD anchors");}
         try(FileOutputStream output=new FileOutputStream(getContext().getFilesDir()+"/touch-preview.png")){image.compress(Bitmap.CompressFormat.PNG,100,output);}
-        b.bits&=~4;v.refresh();draw(v,image);check(!b.hud,"Hidden controls restore ordinary HUD");
+        b.bits&=~4;v.refresh();draw(v,image);
+        check(!b.hud&&buttonBounds(v,"◉")==null,"Settings off restores the HUD and removes the dot");
     }
     @Override public void onStart(){Bundle result=new Bundle();try{
         final Throwable[] error={null};runOnMainSync(()->{try{checks();}catch(Throwable t){error[0]=t;}});

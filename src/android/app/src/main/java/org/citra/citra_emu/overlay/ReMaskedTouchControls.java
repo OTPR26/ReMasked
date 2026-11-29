@@ -225,7 +225,7 @@ public final class ReMaskedTouchControls extends View {
             for(Control c:controls)if(c.shape==3)c.bounds.offset(dx,dy);
         }}
         publishHud();
-        add(-1,"◉",w-right-30*unit,h-bottom-30*unit,30*unit,30*unit,0);
+        if(shown)add(-1,"◉",w-right-30*unit,h-bottom-30*unit,30*unit,30*unit,0);
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh) {cancelInputs();try{displayMetrics(getResources().getDisplayMetrics().density,h);}catch(UnsatisfiedLinkError ignored){}layoutControls();}
     @Override protected void onDraw(Canvas canvas) {
