@@ -70,6 +70,14 @@ int main(int argc,char** argv) {
             assert(Byte(m,route.from+0x9f)==state);
         } else assert(!h.context&&m.words==before);
     }
+    {
+        auto m=Fixture(Routes[0]);Hook h;
+        const auto before=m.words;
+        h.Tick(m,C,false,true);
+        assert(!h.context&&m.words==before);
+        h.Tick(m,C);
+        assert(h.PairPending(m,C)&&m.Read(C+12)==Q);
+    }
     // Exercise native triggers as well as the shoulder bits used by the port.
     for(const U32 right:{0x8000u,0x100u})for(const U32 left:{0x4000u,0x200u}) {
         constexpr U32 notebook=0x290000,layout=0x2a0000;

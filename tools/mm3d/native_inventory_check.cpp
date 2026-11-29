@@ -84,7 +84,7 @@ void FaceSlotLabelChecks() {
     m.words[unrelated+4]=menu;
     const auto before=m.words;
     auto& writes=hook.frames.emplace_back();
-    hook.HideFaceSlotLabels(m,menu,writes);
+    hook.HideNativeControls(m,menu,writes);
     assert(writes.size()==2);
     for(const auto& write:writes)m.Write(write.address,write.after);
     for(auto label:{x_label,y_label})assert(m.Read(label+0xd4)==14);
@@ -110,6 +110,16 @@ void FaceSlotLabelChecks() {
     for(auto label:{l_label,r_label})assert(m.Read(label+0xd4)==15);
     hook.End(m);
     assert(m.words==before_lower);
+
+    const auto gear=m.Layout("MenuCollect"),gear_menu=m.Widget("all");
+    const auto options=m.Widget("btn_option_g"),back=m.Widget("btn_return_l");
+    m.Children(gear+8,{gear_menu});
+    m.Children(gear_menu,{options,back});
+    const auto before_gear=m.words;
+    hook.BeginNative(m,gear,true);
+    assert(m.Read(options+0xd4)==14&&m.Read(back+0xd4)==15);
+    hook.End(m);
+    assert(m.words==before_gear);
 }
 void SmallGameplayMapChecks(){
     namespace N=MM3D::NativeMinimap;

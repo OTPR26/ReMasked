@@ -121,7 +121,7 @@ struct Hook {
         m.Write(game+0x34,pressed&~edge);
         return true;
     }
-    template<class M> void Tick(M& m,U32 ctx,bool retained_gear_scene=false) {
+    template<class M> void Tick(M& m,U32 ctx,bool retained_gear_scene=false,bool lower_touch=false) {
         if(context) {
             if(ctx!=context||++waiting_ticks>120) {*this={};return;}
             if(PairPending(m,ctx))return;
@@ -150,6 +150,9 @@ struct Hook {
         if(*pressed&0xc0f)return;
         if(NotebookTurn(m,ctx,*current,*game,*map,*pressed))return;
         const U32 shoulder=*pressed&0x300;
+        // Native Masks can emit the same shoulder edge from its Items tab.
+        // Let touchscreen navigation finish before handling our Gear shortcut.
+        if(lower_touch&&*current==*masks&&shoulder==0x200)return;
         if((*current==*items&&shoulder==0x100)||(*current==*masks&&shoulder==0x200)) {
             // Native inventory accepts shoulders in both browsing (2) and
             // selected-item (3) states. Otherwise selection falls through to

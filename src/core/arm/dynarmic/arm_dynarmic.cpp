@@ -1101,18 +1101,21 @@ public:
                 void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
             auto& r=parent.jit->Regs();
             switch(swi-MM3D::MenuPageSwitch::FirstSVC) {
-            case 0:
+            case 0: {
                 menu_sound_context=r[0];
                 menu_backdrop.Tick(guest);
-                if(MM3D::MenuMemory::CodeMatches(guest)) {
 #ifdef ANDROID
-                    const bool remember_page = !MM3D::AndroidCast::native_dual_screen.load();
+                const bool native_dual=MM3D::AndroidCast::native_dual_screen.load();
+                const bool lower_touch=native_dual&&MM3D::AndroidCast::LowerTouchActive();
 #else
-                    constexpr bool remember_page = true;
+                constexpr bool native_dual=false;
+                constexpr bool lower_touch=false;
 #endif
-                    menu_memory.Tick(guest,r[0],remember_page);
-                }
-                menu_page_switch.Tick(guest,r[0],menu_backdrop.HasRetainedCapture()&&menu_backdrop.Active(guest));r[4]=r[0];break;
+                if(MM3D::MenuMemory::CodeMatches(guest))menu_memory.Tick(guest,r[0],!native_dual);
+                menu_page_switch.Tick(guest,r[0],menu_backdrop.HasRetainedCapture()&&
+                                      menu_backdrop.Active(guest),lower_touch);
+                r[4]=r[0];break;
+            }
             case 1:
                 r[14]=MM3D::MenuPageSwitch::PCs[1]+4;
                 if(menu_page_switch.PairPending(guest,r[1])&&

@@ -875,12 +875,13 @@ struct Hook {
         return Transform(m,layout+8,writes,seen,{p.scale,0,0,p.scale,
             p.x+200.f*(1-p.scale),p.y+120.f*(1-p.scale)});
     }
-    template<class Memory> void HideFaceSlotLabels(Memory& m,U32 layout,std::vector<Write>& writes,
-                                                  bool lower_hud=false) {
+    template<class Memory> void HideNativeControls(Memory& m,U32 layout,std::vector<Write>& writes,
+                                                   bool lower_hud=false) {
         // In dual screen the gameplay item set can be nested inside another
         // submitted layout. Match its label owners regardless of the root.
         if(!lower_hud&&!LayoutNamed(m,layout,"MenuItem")&&!LayoutNamed(m,layout,"MenuMask")&&
            !LayoutNamed(m,layout,"ItemIconSet")&&!LayoutNamed(m,layout,"ItemIconSet2"))return;
+        const bool lower_gear=lower_hud&&LayoutNamed(m,layout,"MenuCollect");
         std::vector<U32> seen,pending{layout+8};
         while(!pending.empty()&&seen.size()<1024) {
             const U32 pane=pending.back();
@@ -888,9 +889,12 @@ struct Hook {
             if(!Pointer(pane,0x140)||std::find(seen.begin(),seen.end(),pane)!=seen.end())continue;
             seen.push_back(pane);
             const U32 owner=m.Read(pane+4).value_or(0);
-            if((Named(m,pane,"disp_x_pane")||Named(m,pane,"disp_y_pane"))&&
-               (LayoutNamed(m,owner,"ItemIconSet")||LayoutNamed(m,owner,"ItemIconSet2")||
-                (lower_hud&&LayoutNamed(m,owner,"HudItemIconSet")))) {
+            const bool face_slot_label=(Named(m,pane,"disp_x_pane")||Named(m,pane,"disp_y_pane"))&&
+                (LayoutNamed(m,owner,"ItemIconSet")||LayoutNamed(m,owner,"ItemIconSet2")||
+                 (lower_hud&&LayoutNamed(m,owner,"HudItemIconSet")));
+            // ReMasked Settings replaces the original Gear Options entry.
+            const bool gear_options=lower_gear&&Named(m,pane,"btn_option_g");
+            if(face_slot_label||gear_options) {
                 if(const auto flags=m.Read(pane+0xd4);flags&&(*flags&1u))
                     writes.push_back({pane+0xd4,*flags,*flags&~1u});
             }
@@ -915,7 +919,7 @@ struct Hook {
     template<class Memory> void BeginNative(Memory& m,U32 layout,bool lower_hud) {
         frames.emplace_back();
         auto& labels=frames.back();
-        HideFaceSlotLabels(m,layout,labels,lower_hud);
+        HideNativeControls(m,layout,labels,lower_hud);
         for(const auto& write:labels)m.Write(write.address,write.after);
     }
     template<class Memory> bool FitMenuBackdrop(Memory& m,U32 layout,bool widescreen) {

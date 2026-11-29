@@ -2,11 +2,30 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 
 namespace MM3D::AndroidCast {
 enum Mode { Off, SingleScreen, TopScreen };
 inline std::atomic_int mode{Off};
 inline std::atomic_bool native_dual_screen{false};
+inline std::atomic_bool lower_touch_down{false};
+inline std::atomic<std::chrono::steady_clock::time_point> lower_touch_release{};
+
+inline void ObserveLowerTouch(bool down) {
+    if (!down) lower_touch_release.store(std::chrono::steady_clock::now());
+    lower_touch_down.store(down);
+}
+
+inline bool LowerTouchActive() {
+    return lower_touch_down.load() ||
+           std::chrono::steady_clock::now() - lower_touch_release.load() <
+               std::chrono::milliseconds{150};
+}
+
+inline void ResetLowerTouch() {
+    lower_touch_down.store(false);
+    lower_touch_release.store({});
+}
 
 inline bool UsesNativeLowerScreen() {
     return native_dual_screen.load() || mode.load() == TopScreen;

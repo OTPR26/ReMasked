@@ -49,6 +49,7 @@
 #include "mm3d/rom_region.h"
 #include "mm3d/overlay.h"
 #include "mm3d/android_menu.h"
+#include "mm3d/android_cast.h"
 #include "mm3d/pictograph.h"
 #endif
 #include "common/string_util.h"
@@ -780,6 +781,9 @@ void Java_org_citra_citra_1emu_NativeLibrary_secondarySurfaceDestroyed(
 
 #ifdef ENABLE_MM3D_PRESENTATION
     if (secondary_window) secondary_window->OnSurfaceChanged(nullptr);
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidCast::ResetLowerTouch();
+#endif
 #endif
 
     if (s_secondary_surface != nullptr) {
@@ -1257,8 +1261,12 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onSecondaryTouchEvent([[maybe_u
     if (!secondary_window) {
         return JNI_FALSE;
     }
-    return static_cast<jboolean>(secondary_window->OnTouchEvent(
-        static_cast<int>(x + 0.5), static_cast<int>(y + 0.5), pressed));
+    const bool accepted=secondary_window->OnTouchEvent(
+        static_cast<int>(x + 0.5), static_cast<int>(y + 0.5), pressed);
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (accepted) MM3D::AndroidCast::ObserveLowerTouch(pressed);
+#endif
+    return static_cast<jboolean>(accepted);
 }
 
 void Java_org_citra_citra_1emu_NativeLibrary_onSecondaryTouchMoved([[maybe_unused]] JNIEnv* env,
