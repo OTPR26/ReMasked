@@ -53,19 +53,8 @@ object DekuiHudUpgrade {
         val result=output.toByteArray();check(result.size==size&&hash(result)==spec.getString("sha256"))
         return result
     }
-    fun apply(context: Context) {
-        val root = org.citra.citra_emu.utils.DekuiStorage.root(context)
-        val archive = File(root,"load/mods/0004000000125500/romfs/layout/Joker.Main.New.gar")
-        if (!archive.isFile) return // A fresh ROM import installs its layouts first.
-        val spec = context.assets.open("dekui-hud8x/upgrade.json").bufferedReader().use { JSONObject(it.readText()) }
-        val archiveOriginal = archive.readBytes()
-        val original = authored(context,archiveOriginal,"layout.json")
-        val play=File(root,"load/mods/0004000000125500/romfs/layout/Joker.Main.Play.gar")
-        val playOriginal=play.readBytes()
-        val playUpdated=authored(context,playOriginal,"play.json")
-        check(original.size == spec.getInt("archive_size")) { "HUD archive size differs; existing HUD retained" }
+    private fun applyTextureOps(original: ByteArray, ops: org.json.JSONArray): ByteArray {
         val updated = original.copyOf()
-        val ops = spec.getJSONArray("ops")
         for (i in 0 until ops.length()) {
             val op = ops.getJSONObject(i); val at = op.getInt("at")
             val before = Base64.decode(op.getString("before"), Base64.DEFAULT)
@@ -79,6 +68,28 @@ object DekuiHudUpgrade {
             }
             after.copyInto(updated, at)
         }
+        return updated
+    }
+
+    fun apply(context: Context) {
+        val root = org.citra.citra_emu.utils.DekuiStorage.root(context)
+        val archive = File(root,"load/mods/0004000000125500/romfs/layout/Joker.Main.New.gar")
+        if (!archive.isFile) return // A fresh ROM import installs its layouts first.
+        val spec = context.assets.open("dekui-hud8x/upgrade.json").bufferedReader().use { JSONObject(it.readText()) }
+        val archiveOriginal = archive.readBytes()
+        val original = authored(context,archiveOriginal,"layout.json")
+        val play=File(root,"load/mods/0004000000125500/romfs/layout/Joker.Main.Play.gar")
+        val playOriginal=play.readBytes()
+        val authoredPlay = authored(context,playOriginal,"play.json")
+        // Use the same neutral B background as desktop, only on the known layout.
+        val playTexture = spec.getJSONObject("play_texture")
+        val playUpdated = if (hash(authoredPlay) == playTexture.getString("before_sha256")) {
+            applyTextureOps(authoredPlay, playTexture.getJSONArray("ops")).also {
+                check(hash(it) == playTexture.getString("after_sha256")) { "HUD B texture checksum mismatch" }
+            }
+        } else authoredPlay
+        check(original.size == spec.getInt("archive_size")) { "HUD archive size differs; existing HUD retained" }
+        val updated = applyTextureOps(original, spec.getJSONArray("ops"))
         val name = spec.getString("texture")
         check(name.matches(Regex("tex1_[A-Za-z0-9_]+\\.png")))
         val textureBytes = context.assets.open("dekui-hud8x/$name").use { it.readBytes() }

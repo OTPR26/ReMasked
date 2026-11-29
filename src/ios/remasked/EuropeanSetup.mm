@@ -194,7 +194,12 @@ void UpgradeHUD(NSURL* resources, NSURL* mods, NSURL* dataRoot) {
     Require(archive.length == [spec[@"archive_size"] unsignedIntegerValue], "HUD texture layout failed verification.");
     for (NSDictionary* op in spec[@"ops"]) Replace(archive, op);
     Write(archive, main);
-    Write(AuthoredHUD(Read(play), JSON(hud, @"play.json")), play);
+    NSMutableData* playLayout = AuthoredHUD(Read(play), JSON(hud, @"play.json"));
+    NSDictionary* playTexture = spec[@"play_texture"];
+    Require([Hash(playLayout) isEqual:playTexture[@"before_sha256"]], "HUD B texture layout failed verification.");
+    for (NSDictionary* op in playTexture[@"ops"]) Replace(playLayout, op);
+    Require([Hash(playLayout) isEqual:playTexture[@"after_sha256"]], "HUD B texture failed verification.");
+    Write(playLayout, play);
     NSString* name = spec[@"texture"];
     Require(name.length && [name.lastPathComponent isEqual:name], "Invalid HUD texture name.");
     NSData* texture = Read([hud URLByAppendingPathComponent:name]);
