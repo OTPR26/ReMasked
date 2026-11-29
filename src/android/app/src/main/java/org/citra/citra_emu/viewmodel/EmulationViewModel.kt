@@ -12,31 +12,20 @@ class EmulationViewModel : ViewModel() {
     val emulationStarted get() = _emulationStarted.asStateFlow()
     private val _emulationStarted = MutableStateFlow(false)
 
+    val showStartup get() = _showStartup.asStateFlow()
+    private val _showStartup = MutableStateFlow(false)
+
+    fun setShowStartup(visible: Boolean) {
+        _showStartup.value = visible
+    }
+
+    data class ShaderProgress(val message: String, val current: Int, val total: Int)
+
     val shaderProgress get() = _shaderProgress.asStateFlow()
-    private val _shaderProgress = MutableStateFlow(0)
+    private val _shaderProgress = MutableStateFlow<ShaderProgress?>(null)
 
-    val totalShaders get() = _totalShaders.asStateFlow()
-    private val _totalShaders = MutableStateFlow(0)
-
-    val shaderMessage get() = _shaderMessage.asStateFlow()
-    private val _shaderMessage = MutableStateFlow("")
-
-    fun setShaderProgress(progress: Int) {
+    fun updateShaderProgress(progress: ShaderProgress?) {
         _shaderProgress.value = progress
-    }
-
-    fun setTotalShaders(max: Int) {
-        _totalShaders.value = max
-    }
-
-    fun setShaderMessage(msg: String) {
-        _shaderMessage.value = msg
-    }
-
-    fun updateProgress(msg: String, progress: Int, max: Int) {
-        setShaderMessage(msg)
-        setShaderProgress(progress)
-        setTotalShaders(max)
     }
 
     fun setEmulationStarted(started: Boolean) {

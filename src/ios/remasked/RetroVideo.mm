@@ -107,10 +107,12 @@ CGRect RetroVideo::fit(CGRect frame, double width, double height) {
                       CGRectGetMidY(frame) - contentHeight * .5, contentWidth, contentHeight);
 }
 
-bool RetroVideo::present(MTKView* phone, MTKView* external, bool dual) {
+bool RetroVideo::present(MTKView* phone, MTKView* external, bool dual, PresentTiming* timing) {
     id<MTLTexture> texture = softwareTexture;
     if (image != VK_NULL_HANDLE) {
+        const double waitStarted = timing ? CACurrentMediaTime() : 0;
         vkQueueWaitIdle(interface.queue);
+        if (timing) timing->vulkanWaitMs = (CACurrentMediaTime() - waitStarted) * 1000;
         id<MTLTexture> native = nil;
         vkGetMTLTextureMVK(image, &native);
         texture = native;
@@ -146,6 +148,7 @@ bool RetroVideo::present(MTKView* phone, MTKView* external, bool dual) {
     const auto draw = [&](MTKView* view, bool bottom, bool externalDisplay) {
         id<CAMetalDrawable> drawable;
         MTLRenderPassDescriptor* pass;
+        const double waitStarted = timing ? CACurrentMediaTime() : 0;
         if (externalDisplay) {
             // The external view is driven by the phone's render loop and never
             // enters MTKView's draw cycle, which normally releases its drawable.
@@ -162,6 +165,7 @@ bool RetroVideo::present(MTKView* phone, MTKView* external, bool dual) {
             pass = view.currentRenderPassDescriptor;
             drawable = view.currentDrawable;
         }
+        if (timing) timing->drawableWaitMs += (CACurrentMediaTime() - waitStarted) * 1000;
         if (!pass || !drawable) return;
         const CGRect frame = CGRectMake(0, 0, drawable.texture.width, drawable.texture.height);
         const CGRect bounds = bottom ? fit(frame, 320, 240)
@@ -182,6 +186,8 @@ bool RetroVideo::present(MTKView* phone, MTKView* external, bool dual) {
     if (!external || dual) draw(phone, dual, false);
     [commands commit];
     // The libretro core can overwrite the same Vulkan image on the next tick.
+    const double waitStarted = timing ? CACurrentMediaTime() : 0;
     [commands waitUntilCompleted];
+    if (timing) timing->metalWaitMs = (CACurrentMediaTime() - waitStarted) * 1000;
     return sizeChanged;
 }

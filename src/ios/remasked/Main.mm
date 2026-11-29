@@ -1,12 +1,18 @@
 #import <UIKit/UIKit.h>
 #import <MetalKit/MetalKit.h>
 #import <GameController/GameController.h>
+#include <TargetConditionals.h>
+#if !TARGET_OS_TV
 #import <CoreMotion/CoreMotion.h>
+#endif
 #import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "RetroVideo.h"
 #include "EuropeanSetup.h"
 #include "drive_data.h"
+#if TARGET_OS_TV && defined(REMASKED_TV_CLOUD_CONTAINER)
+#include "TVSaveSync.h"
+#endif
 #include "AzaharTouchHost.h"
 #include "RemaskedTouchBridge.h"
 #include "RemaskedSettingsBridge.h"
@@ -49,6 +55,7 @@ static Controller::Assignments controllerAssignments;
 static int movementDeadZone, cameraDeadZone, triggerDeadZone;
 static float gyroSensitivity = 1.f;
 constexpr std::array PictureAspects{RemaskedNativeAspect, 16.f / 9.f, 21.f / 9.f};
+constexpr int DefaultPictureAspect = TARGET_OS_TV ? 1 : 0;
 
 static NSString* PreferenceKey(const char* key) {
     return [@"ReMasked.Azahar." stringByAppendingString:@(key)];
@@ -57,6 +64,10 @@ static NSString* PreferenceKey(const char* key) {
 static bool EuropeanPreview = false;
 
 static int Preference(const char* key, int fallback) {
+#if TARGET_OS_TV
+    if (std::string_view(key) == "ICloudDriveEnabled" || std::string_view(key) == "TouchVisible") return 0;
+    if (std::string_view(key) == "MotionSource" || std::string_view(key) == "MotionDevice") fallback = 2;
+#endif
     if (EuropeanPreview && std::string_view(key) == "ICloudDriveEnabled") return 0;
     NSNumber* value = [NSUserDefaults.standardUserDefaults objectForKey:PreferenceKey(key)];
     return value ? value.intValue : fallback;
@@ -69,6 +80,9 @@ static void SavePreference(const char* key, int value) {
 static std::string ControllerPreference(const Controller::Binding& binding) {
     return "Controller." + std::string(binding.key);
 }
+
+static constexpr UIControlEvents LauncherActivation =
+    TARGET_OS_TV ? UIControlEventPrimaryActionTriggered : UIControlEventTouchUpInside;
 
 static std::string HudPreference(unsigned part, const char* property) {
     return "Hud." + std::string(MM3D::HudAdjustments::Keys[part]) + "." + property;
@@ -139,6 +153,36 @@ static void LoadGamePreferences() {
 }
 
 constexpr int MaxInternalResolutionScale = 6;
+constexpr int DefaultResolutionPreference = TARGET_OS_TV ? 2 : 0;
+#if TARGET_OS_TV
+static NSURL* TVTestContent() {
+    return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"LocalTestContent" isDirectory:YES];
+}
+
+static NSURL* TVTexturePack() {
+    return [TVTestContent() URLByAppendingPathComponent:@"HenrikoMobile" isDirectory:YES];
+}
+
+static bool TVPresentationReady(NSURL* root) {
+    NSURL* mods = [root URLByAppendingPathComponent:@"Azahar/load/mods/0004000000125500"];
+    for (NSString* member in @[@"code.bps", @"exheader.bin", @"romfs/layout/Joker.Main.gar",
+                              @"romfs/layout/Joker.Main.New.gar", @"romfs/layout/Joker.Main.Play.gar",
+                              @"romfs/layout/Joker.Main.Play.SubMenu.gar", @"romfs/layout/Joker.gar",
+                              @"romfs/layout/Joker.mfpj"])
+        if (![NSFileManager.defaultManager fileExistsAtPath:[mods URLByAppendingPathComponent:member].path])
+            return false;
+    return true;
+}
+
+#endif
+
+static bool DefaultCustomTextures() {
+#if TARGET_OS_TV
+    return [NSFileManager.defaultManager fileExistsAtPath:[TVTexturePack() URLByAppendingPathComponent:@"pack.json"].path];
+#else
+    return true;
+#endif
+}
 static constexpr std::array GameLanguages{"English", "French", "Spanish", "German", "Italian"};
 static constexpr std::array GameLanguagePreferences{0, 2, 3, 4, 5};
 
@@ -155,9 +199,14 @@ static void UpdateGraphicsOptions() {
     const auto toggle = [](const char* key) { return Preference(key, 1) ? "enabled" : "disabled"; };
     const std::array filters{"none", "Bicubic", "ScaleForce", "xBRZ", "MMPX"};
     options["citra_language_value"] = GameLanguages[GameLanguageChoice()];
-    options["citra_resolution_factor"] = std::to_string(std::clamp(Preference("Resolution", 0), 0, MaxInternalResolutionScale - 1) + 1);
+    options["citra_resolution_factor"] = std::to_string(std::clamp(Preference("Resolution", DefaultResolutionPreference), 0, MaxInternalResolutionScale - 1) + 1);
     options["citra_texture_filter"] = filters[std::clamp(Preference("TextureFilter", 0), 0, 4)];
-    options["citra_custom_textures"] = toggle("CustomTextures");
+#if TARGET_OS_TV
+    // The ReMasked HUD is independent of the optional environment textures.
+    options["citra_custom_textures"] = "enabled";
+#else
+    options["citra_custom_textures"] = Preference("CustomTextures", DefaultCustomTextures()) ? "enabled" : "disabled";
+#endif
     options["citra_use_disk_shader_cache"] = toggle("ShaderCache");
     optionsChanged = true;
 }
@@ -173,8 +222,10 @@ static std::atomic<int16_t> moveX, moveY, lookX, lookY;
 static std::atomic<bool> touchPictograph;
 static bool pictographStickHeld;
 static dispatch_block_t touchSettings;
+#if !TARGET_OS_TV
 static CMMotionManager* motion;
 static std::atomic<int> motionOrientation;
+#endif
 
 static std::array<std::array<double, 3>, 2> motionCalibration;
 
@@ -192,11 +243,13 @@ static void loadMotionCalibration() {
 }
 
 static void startDeviceMotion() {
+#if !TARGET_OS_TV
     if (!motion) {
         motion = [CMMotionManager new];
         motion.deviceMotionUpdateInterval = .01;
     }
     if (motion.deviceMotionAvailable && !motion.deviceMotionActive) [motion startDeviceMotionUpdates];
+#endif
 }
 
 static GCMotion* controllerMotion(GCController* controller) {
@@ -296,6 +349,13 @@ static Controller::PhysicalButtons physicalControllerButtons(GCExtendedGamepad* 
     return buttons;
 }
 
+static bool settingsBindingPressed() {
+    GCController* controller = gameplayController();
+    const auto physical = physicalControllerButtons(controller.extendedGamepad, nintendoController(controller));
+    return (Controller::Map(physical, controllerAssignments) &
+            Controller::Bit(RETRO_DEVICE_ID_JOYPAD_SELECT)) != 0;
+}
+
 static std::atomic<uint16_t> gamepadButtons;
 static bool settingsBackHeldOnResume;
 static bool launcherConfirmHeldOnStart;
@@ -307,14 +367,18 @@ static std::array<float, 6> sampleMotion(GCController* controller, bool switchPr
     if (motionSource == 0) return {};
     const double ix = invertMotionX ? -1 : 1, iy = invertMotionY ? -1 : 1;
     const auto sample = [iy](auto gyro, auto gravity, auto acceleration,
-                             UIInterfaceOrientation orientation, double aimX) -> std::array<float, 6> {
+                             int orientation, double aimX) -> std::array<float, 6> {
         const auto orient = [orientation](double x, double y, double z) {
+#if !TARGET_OS_TV
             switch (orientation) {
             case UIInterfaceOrientationLandscapeLeft: return std::array{y, -x, z};
             case UIInterfaceOrientationLandscapeRight: return std::array{-y, x, z};
             case UIInterfaceOrientationPortraitUpsideDown: return std::array{-x, -y, z};
             default: return std::array{x, y, z};
             }
+#else
+            return std::array{x, y, z};
+#endif
         };
         const auto a = orient(gravity.x + acceleration.x, gravity.y + acceleration.y,
                               gravity.z + acceleration.z);
@@ -331,8 +395,11 @@ static std::array<float, 6> sampleMotion(GCController* controller, bool switchPr
         const auto& bias = motionCalibration[1];
         rotation.x -= bias[0]; rotation.y -= bias[1]; rotation.z -= bias[2];
         return sample(rotation, sensors.gravity, sensors.userAcceleration,
-                      UIInterfaceOrientationUnknown, switchPro ? -ix : ix);
+                      0, switchPro ? -ix : ix);
     }
+#if TARGET_OS_TV
+    return {};
+#else
     const auto state = motion.deviceMotion;
     if (!state) return {};
     auto rotation = state.rotationRate;
@@ -340,6 +407,7 @@ static std::array<float, 6> sampleMotion(GCController* controller, bool switchPr
     rotation.x -= bias[0]; rotation.y -= bias[1]; rotation.z -= bias[2];
     return sample(rotation, state.gravity, state.userAcceleration,
                   static_cast<UIInterfaceOrientation>(motionOrientation.load()), -ix);
+#endif
 }
 
 static bool sampleFrameInput(GCController* controller, GCExtendedGamepad* pad) {
@@ -485,6 +553,12 @@ static bool environment(unsigned command, void* data) {
     }
 }
 
+static bool captureFrameTiming() {
+    static const bool enabled = getenv("REMASKED_CONTROLLER_TIMING") != nullptr;
+    return enabled;
+}
+static std::atomic<uint64_t> capturedAudioFrames{0};
+
 static size_t audio(const int16_t* samples, size_t count) {
     if (!audioPlayer || !audioFormat || !count) return count;
     if (count > 8192) return count;
@@ -496,6 +570,7 @@ static size_t audio(const int16_t* samples, size_t count) {
         channels[1][i] = samples[2*i+1] / 32768.f;
     }
     [audioPlayer scheduleBuffer:buffer completionHandler:nil];
+    if (captureFrameTiming()) capturedAudioFrames.fetch_add(count, std::memory_order_relaxed);
     return count;
 }
 
@@ -506,10 +581,12 @@ static void setRetroTouchButton(unsigned button, bool pressed) {
 }
 
 void ReMaskedIOSTouchButton(int button, bool pressed) {
+#if !TARGET_OS_TV
     if (pressed && touchVibration) {
         UIImpactFeedbackGenerator* feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [feedback impactOccurred];
     }
+#endif
     if (button == ReMaskedTouchPictograph) {
         if (pressed) touchPictograph = true;
         return;
@@ -610,7 +687,11 @@ void ReMaskedAzaharPublishTouchHud(const CGRect* controls) {
     }
 }
 
+#if TARGET_OS_TV
+@interface ReMaskedPrototype : GCEventViewController <MTKViewDelegate> {
+#else
 @interface ReMaskedPrototype : UIViewController <MTKViewDelegate, UIDocumentPickerDelegate> {
+#endif
     std::unique_ptr<Menu::Model> _launcherModel;
     double _launcherInputTime;
 }
@@ -633,11 +714,18 @@ void ReMaskedAzaharPublishTouchHud(const CGRect* controls) {
 @property(nonatomic) BOOL syncingDrive;
 @property(nonatomic) BOOL foregroundSaveCheckPending;
 @property(nonatomic) BOOL cloudSaveReloadAvailable;
+#if TARGET_OS_TV
+@property(nonatomic) BOOL thirtyFPS;
+#endif
+#if TARGET_OS_TV && defined(REMASKED_TV_CLOUD_CONTAINER)
+@property(nonatomic,copy) NSString* tvCloudLastStatus;
+#endif
 @property(nonatomic) double last;
 @property(nonatomic) NSUInteger frames;
 @property(nonatomic) NSUInteger hitches;
 @property(nonatomic) double worst;
 - (void)startGame;
+- (void)importROM:(NSURL*)inputURL;
 - (void)openSettings;
 - (void)importSaves;
 - (void)exportSaves;
@@ -645,10 +733,19 @@ void ReMaskedAzaharPublishTouchHud(const CGRect* controls) {
 - (void)refreshSavesAfterForeground;
 - (void)offerCloudSaveReload;
 - (void)backUpDriveSaves;
+#if TARGET_OS_TV
+- (BOOL)restoreLocalSaves;
+- (void)backUpLocalSaves;
+#endif
+#if TARGET_OS_TV && defined(REMASKED_TV_CLOUD_CONTAINER)
+- (void)updateTVCloud;
+#endif
 - (void)updateAirPlay;
 - (void)updateAirPlayIdleTimer;
+#if !TARGET_OS_TV
 - (void)syncDrive:(ReMaskedDrive::Content)content
        resolution:(ReMaskedDrive::Resolution)resolution showResult:(BOOL)showResult;
+#endif
 - (Menu::Document)settingsDocument;
 @end
 
@@ -661,6 +758,11 @@ static UIColor* LauncherSelectionColor() {
 @end
 
 @implementation ReMaskedLauncherButton
+#if TARGET_OS_TV
+- (BOOL)canBecomeFocused {
+    return gameplayController() == nil && [super canBecomeFocused];
+}
+#endif
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.selectionBanner = [CAGradientLayer layer];
@@ -700,19 +802,27 @@ static __weak ReMaskedPrototype* airPlayHost;
 @implementation ReMaskedPrototype
 - (UIButton*)button:(NSString*)label action:(SEL)action {
     UIButton* button = [[ReMaskedLauncherButton alloc] initWithFrame:CGRectZero];
-    button.titleLabel.font = [UIFont fontWithName:@"FiraSans-Bold" size:17] ?: [UIFont boldSystemFontOfSize:17];
+    const CGFloat font = TARGET_OS_TV ? 34 : 17;
+    button.titleLabel.font = [UIFont fontWithName:@"FiraSans-Bold" size:font] ?: [UIFont boldSystemFontOfSize:font];
     button.contentEdgeInsets = UIEdgeInsetsMake(0,12,0,12);
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [button setTitle:label forState:UIControlStateNormal];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [button addTarget:self action:action forControlEvents:LauncherActivation];
     return button;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
+#if TARGET_OS_TV
+    self.controllerUserInteractionEnabled = YES;
+    self.documents = [[NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
+        URLByAppendingPathComponent:@"Majora ReMasked" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:self.documents withIntermediateDirectories:YES attributes:nil error:nil];
+#else
     self.documents = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
+#endif
     [self selectCartridgeRegion:Preference("EuropeanCartridge", 0)];
     self.screen = [[MTKView alloc] initWithFrame:self.view.bounds device:MTLCreateSystemDefaultDevice()];
     self.screen.framebufferOnly = YES;
@@ -748,7 +858,7 @@ static __weak ReMaskedPrototype* airPlayHost;
     [self.launcher addSubview:self.launcherTitle];
 
     self.status = [UILabel new];
-    self.status.font = [UIFont systemFontOfSize:13];
+    self.status.font = [UIFont systemFontOfSize:TARGET_OS_TV ? 26 : 13];
     self.status.textColor = UIColor.lightGrayColor;
     self.status.numberOfLines = 2;
     [self.launcher addSubview:self.status];
@@ -766,7 +876,7 @@ static __weak ReMaskedPrototype* airPlayHost;
         Menu::Row row;
         row.Kind = Menu::RowKind::Action;
         row.Activate = [action] {
-            if (action.enabled) [action sendActionsForControlEvents:UIControlEventTouchUpInside];
+            if (action.enabled) [action sendActionsForControlEvents:LauncherActivation];
             return Menu::WriteResult{};
         };
         actions.Rows.push_back(std::move(row));
@@ -819,7 +929,9 @@ static __weak ReMaskedPrototype* airPlayHost;
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+#if !TARGET_OS_TV
     motionOrientation.store(self.view.window.windowScene.interfaceOrientation);
+#endif
     self.launcher.frame = self.view.bounds;
     CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
     const CGFloat x = CGRectGetMinX(safe), y = CGRectGetMinY(safe);
@@ -840,17 +952,24 @@ static __weak ReMaskedPrototype* airPlayHost;
         self.status.textColor = self.launcherTitle.textColor;
         self.status.frame = CGRectMake(x+16,y+h-42,w-32,40);
     } else {
-        self.launcherTitle.font = [UIFont fontWithName:@"FiraSans-Bold" size:34] ?:
-            [UIFont boldSystemFontOfSize:34];
+        const CGFloat titleFont = TARGET_OS_TV ? 60 : 34;
+        self.launcherTitle.font = [UIFont fontWithName:@"FiraSans-Bold" size:titleFont] ?:
+            [UIFont boldSystemFontOfSize:titleFont];
         const CGFloat titleX = x+w*.34, titleWidth = w*.61;
-        const CGFloat buttonHeight = 94, buttonY = y+h-54-buttonHeight;
-        self.launcherTitle.frame = CGRectMake(titleX,y+10,titleWidth,48);
+        const CGFloat bottom = TARGET_OS_TV ? 110 : 54;
+        const CGFloat buttonHeight = TARGET_OS_TV ? 168 : 94;
+        const CGFloat buttonY = y+h-bottom-buttonHeight;
+        self.launcherTitle.frame = CGRectMake(titleX,y+10,titleWidth,TARGET_OS_TV ? 86 : 48);
         self.launcherMasks.frame = CGRectMake(x+w*.02,y+h*.08,w*.53,h*.84);
-        self.launcherButtons.spacing = 6;
+        self.launcherButtons.spacing = TARGET_OS_TV ? 14 : 6;
         self.launcherButtons.frame = CGRectMake(titleX,buttonY,titleWidth,buttonHeight);
         self.status.textColor = UIColor.lightGrayColor;
-        self.status.frame = CGRectMake(titleX,buttonY+buttonHeight+5,titleWidth,42);
+        self.status.frame = CGRectMake(titleX,buttonY+buttonHeight+5,titleWidth,TARGET_OS_TV ? 82 : 42);
     }
+#if TARGET_OS_TV
+    // The game fills the TV surface. Menus and HUD use safe-area insets separately.
+    self.screen.frame = self.view.bounds;
+#else
     auto rect = [](CGRect r) { return ReMaskedDuo::Rect{float(r.origin.x),float(r.origin.y),
         float(r.size.width),float(r.size.height)}; };
     ReMaskedIOS::PhonePortrait.Publish(rect(self.view.bounds),rect(safe),
@@ -858,17 +977,18 @@ static __weak ReMaskedPrototype* airPlayHost;
         airPlayDual ? 4.f / 3.f : 16.f / 9.f);
     auto portrait = ReMaskedIOS::PhonePortrait.Pixels(self.view.bounds.size.width,self.view.bounds.size.height);
     const bool fullLandscape = self.view.bounds.size.width > self.view.bounds.size.height &&
-        Preference("PictureAspect", 0) == 3 && !Preference("SoftwareRenderer", 0);
+        Preference("PictureAspect", DefaultPictureAspect) == 3 && !Preference("SoftwareRenderer", 0);
     const CGFloat rail = airPlayDual ? std::min<CGFloat>(132, w*.24) : 0;
     self.screen.frame = portrait.Active() ? CGRectMake(portrait.Game.X,portrait.Game.Y,
         portrait.Game.Width,portrait.Game.Height) : airPlayScreen ? CGRectInset(safe,rail,0)
         : fullLandscape ? self.view.bounds : safe;
+#endif
     self.bottomTouchView.frame = RetroVideo::fit(self.screen.frame, 320, 240);
     [self updateTouchPicture];
 }
 
 - (void)updateTouchPicture {
-    const int aspectMode = std::clamp(Preference("PictureAspect", 0), 0, 3);
+    const int aspectMode = std::clamp(Preference("PictureAspect", DefaultPictureAspect), 0, 3);
     const CGSize size = (airPlayScreen ?: self.screen).bounds.size;
     const float freeAspect = size.height > 0 ? size.width / size.height : RemaskedNativeAspect;
     const float wanted = aspectMode < int(PictureAspects.size()) ? PictureAspects[aspectMode] : freeAspect;
@@ -891,15 +1011,20 @@ static __weak ReMaskedPrototype* airPlayHost;
     touchPicture = next;
     bottomPicture = bottom;
     // The overlay is attached to the UIWindow rather than the game view.
+#if !TARGET_OS_TV
     ReMaskedIOS_RefreshTouchLayout();
+#endif
 }
 
+#if !TARGET_OS_TV
 static constexpr std::array<const char*, 13> TouchControlNames{
     "Action", "Sword", "Item X", "Item Y", "Item I", "Item II", "Target", "Shield",
     "Start / Items menu", "Select / App settings", "D-pad", "Movement stick", "Camera stick"
 };
+#endif
 
 - (void)showTouch {
+#if !TARGET_OS_TV
     ReMaskedIOS_SetTouchControlsMenuVisible(0);
     ReMaskedIOS_SetTouchControlsEnabled(touchControlsEnabled);
     ReMaskedIOS_SetFaceButtonLayout(std::clamp(Preference("FaceLayout", 0), 0, 2));
@@ -915,6 +1040,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         ReMaskedIOS_SetControlSize(i, Preference((key + ".Size").c_str(), 100) / 100.f);
     }
     ReMaskedAzaharSetTouchVisibility(hidden, Preference("HideWithController", 0));
+#endif
 }
 - (void)updateAirPlay {
     airPlayDual = airPlayScreen && Preference("AirPlayMode", 0) == int(AirPlayMode::TopScreen);
@@ -932,7 +1058,9 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     self.bottomTouchView.hidden = !airPlayDual || self.screen.paused;
     [self.view setNeedsLayout];
     if (self.live && !self.screen.paused) [self showTouch];
+#if !TARGET_OS_TV
     ReMaskedIOS_RefreshTouchLayout();
+#endif
     [self updateAirPlayIdleTimer];
     NSLog(@"REMASKED_AIRPLAY mode=%@",
           !airPlayScreen ? @"local" : airPlayDual ? @"top-screen" : @"single-screen");
@@ -942,10 +1070,12 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         && self.view.window.windowScene.activationState == UISceneActivationStateForegroundActive;
 }
 - (void)editTouchLayout {
+#if !TARGET_OS_TV
     if (!self.live || airPlayDual) return;
     [self showTouch];
     ReMaskedIOS_SetTouchControlsMenuVisible(1);
     ReMaskedIOS_EditTouchLayout();
+#endif
 }
 - (void)selectCartridgeRegion:(BOOL)european {
     EuropeanPreview = european;
@@ -954,15 +1084,36 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     dataDirectory = self.root.fileSystemRepresentation;
     SavePreference("EuropeanCartridge", european);
     LoadGamePreferences();
+#if TARGET_OS_TV && defined(REMASKED_TV_CLOUD_CONTAINER)
+    ReMaskedTVCloudConfigure(self.saveDirectory.fileSystemRepresentation, european);
+#endif
 }
 
-- (NSURL*)rom { return [self.root URLByAppendingPathComponent:@"Majora.cci"]; }
+- (NSURL*)rom {
+    NSURL* installed = [self.root URLByAppendingPathComponent:@"Majora.cci"];
+#if TARGET_OS_TV
+    if (!EuropeanPreview && ![NSFileManager.defaultManager fileExistsAtPath:installed.path]) {
+        NSURL* testCartridge = [TVTestContent() URLByAppendingPathComponent:@"Majora.cci"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:testCartridge.path]) return testCartridge;
+    }
+#endif
+    return installed;
+}
 - (void)chooseROM {
     if (self.live || self.importingROM || self.syncingDrive) return;
+#if TARGET_OS_TV
+    NSURL* incoming = [self.documents URLByAppendingPathComponent:@"Import.cci"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:incoming.path]) {
+        [self importROM:incoming];
+    } else {
+        [self settingsNotice:@"Transfer your decrypted cartridge from your Mac as Import.cci, then select Choose ROM again."];
+    }
+#else
     self.pickerPurpose = @"rom";
     auto picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
     picker.delegate = self;
     [(self.presentedViewController ?: self) presentViewController:picker animated:YES completion:nil];
+#endif
 }
 - (NSURL*)modelActor {
     return [self.root URLByAppendingPathComponent:
@@ -976,11 +1127,17 @@ static constexpr std::array<const char*, 13> TouchControlNames{
 
 - (void)choosePreparedModel {
     if (self.live) return;
+#if TARGET_OS_TV
+    NSURL* prepared = [self.documents URLByAppendingPathComponent:@"zelda2_link_child_new.gar.lzs"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:prepared.path]) [self installPreparedModel:prepared];
+    else [self settingsNotice:@"Transfer the prepared Link actor from your Mac, then select this option."];
+#else
     self.pickerPurpose = @"model";
     UIDocumentPickerViewController* picker =
         [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder, UTTypeData] asCopy:NO];
     picker.delegate = self;
     [(self.presentedViewController ?: self) presentViewController:picker animated:YES completion:nil];
+#endif
 }
 
 - (void)installPreparedModel:(NSURL*)selection {
@@ -1054,6 +1211,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     return [self.root URLByAppendingPathComponent:path isDirectory:YES];
 }
 
+#if !TARGET_OS_TV
 - (void)syncDrive:(ReMaskedDrive::Content)content
        resolution:(ReMaskedDrive::Resolution)resolution showResult:(BOOL)showResult {
     using namespace ReMaskedDrive;
@@ -1177,6 +1335,83 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         if (self.foregroundSaveCheckPending) [self refreshSavesAfterForeground];
     }, Content::AzaharBackup);
 }
+#else
+#if defined(REMASKED_TV_CLOUD_CONTAINER)
+- (void)updateTVCloud {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    ReMaskedTVCloudTick(!self.live);
+    char status[512]{};
+    ReMaskedTVCloudStatus(status, sizeof(status));
+    NSString* message = @(status);
+    if (![message isEqualToString:self.tvCloudLastStatus]) {
+        self.tvCloudLastStatus = message;
+        if ([self.presentedViewController isKindOfClass:ReMaskedSettingsPanel.class])
+            [(ReMaskedSettingsPanel*)self.presentedViewController refreshSettings];
+    }
+}
+- (void)prepareDriveSaves {
+    __weak ReMaskedPrototype* host = self;
+    [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer* timer) {
+        ReMaskedPrototype* app = host;
+        if (app) [app updateTVCloud]; else [timer invalidate];
+    }];
+    [self updateTVCloud];
+}
+- (void)refreshSavesAfterForeground {
+    self.foregroundSaveCheckPending = NO;
+    ReMaskedTVCloudRequest();
+    [self updateTVCloud];
+}
+#else
+- (void)prepareDriveSaves {}
+- (void)refreshSavesAfterForeground {}
+#endif
+- (void)offerCloudSaveReload {}
+- (void)backUpDriveSaves { [self backUpLocalSaves]; }
+
+- (NSString*)localSaveBackupKey {
+    return EuropeanPreview ? @"ReMasked.TV.PermanentSaves.EUR" : @"ReMasked.TV.PermanentSaves.USA";
+}
+
+- (void)backUpLocalSaves {
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    NSString* key = [self localSaveBackupKey];
+    NSDictionary* previous = [defaults dictionaryForKey:key];
+    NSMutableDictionary* snapshot = [previous mutableCopy] ?: [NSMutableDictionary new];
+    for (unsigned i = 0; i < 3; ++i) {
+        NSString* name = [NSString stringWithFormat:@"save%u.bin", i];
+        NSURL* slot = [self.saveDirectory URLByAppendingPathComponent:name];
+        NSNumber* size = nil;
+        if (![slot getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || size.unsignedIntegerValue != 79384)
+            continue;
+        NSData* contents = [NSData dataWithContentsOfURL:slot];
+        if (contents.length == 79384) snapshot[name] = contents;
+    }
+    if (snapshot.count && ![snapshot isEqualToDictionary:previous]) {
+        [defaults setObject:snapshot forKey:key];
+#if defined(REMASKED_TV_CLOUD_CONTAINER)
+        if (ReMaskedTVCloudEnabled()) ReMaskedTVCloudCommitted();
+#endif
+    }
+}
+
+- (BOOL)restoreLocalSaves {
+    NSDictionary* snapshot = [NSUserDefaults.standardUserDefaults dictionaryForKey:[self localSaveBackupKey]];
+    if (!snapshot.count) return YES;
+    NSFileManager* files = NSFileManager.defaultManager;
+    NSURL* folder = self.saveDirectory;
+    if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
+    for (unsigned i = 0; i < 3; ++i) {
+        NSString* name = [NSString stringWithFormat:@"save%u.bin", i];
+        NSData* data = snapshot[name];
+        if (![data isKindOfClass:NSData.class] || data.length != 79384) continue;
+        NSURL* slot = [folder URLByAppendingPathComponent:name];
+        if (![files fileExistsAtPath:slot.path] && ![data writeToURL:slot options:NSDataWritingAtomic error:nil])
+            return NO;
+    }
+    return YES;
+}
+#endif
 
 - (void)settingsNotice:(NSString*)message {
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Majora ReMasked"
@@ -1187,12 +1422,22 @@ static constexpr std::array<const char*, 13> TouchControlNames{
 
 - (void)importSaves {
     if (self.live) return;
+#if TARGET_OS_TV
+    NSMutableArray<NSURL*>* slots = [NSMutableArray new];
+    for (unsigned i = 0; i < 3; ++i) {
+        NSURL* slot = [self.documents URLByAppendingPathComponent:[NSString stringWithFormat:@"save%u.bin", i]];
+        if ([NSFileManager.defaultManager fileExistsAtPath:slot.path]) [slots addObject:slot];
+    }
+    if (slots.count) [self stageSaveImport:slots];
+    else [self settingsNotice:@"Transfer your save slots from your Mac, then select Import saves."];
+#else
     self.pickerPurpose = @"saves";
     UIDocumentPickerViewController* picker =
         [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
     picker.allowsMultipleSelection = YES;
     picker.delegate = self;
     [(self.presentedViewController ?: self) presentViewController:picker animated:YES completion:nil];
+#endif
 }
 
 - (void)exportSaves {
@@ -1203,9 +1448,28 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         if ([NSFileManager.defaultManager fileExistsAtPath:slot.path]) [files addObject:slot];
     }
     if (!files.count) { [self settingsNotice:@"There are no save slots to export."]; return; }
+#if TARGET_OS_TV
+    NSFileManager* manager = NSFileManager.defaultManager;
+    NSURL* directory = [self.documents URLByAppendingPathComponent:@"Exported Saves" isDirectory:YES];
+    NSError* error = nil;
+    if (![manager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
+        [self settingsNotice:error.localizedDescription];
+        return;
+    }
+    for (NSURL* source in files) {
+        NSData* data = [NSData dataWithContentsOfURL:source options:0 error:&error];
+        if (!data || ![data writeToURL:[directory URLByAppendingPathComponent:source.lastPathComponent]
+                              options:NSDataWritingAtomic error:&error]) {
+            [self settingsNotice:error.localizedDescription];
+            return;
+        }
+    }
+    [self settingsNotice:@"Saves are ready to copy to your Mac from Exported Saves."];
+#else
     UIDocumentPickerViewController* picker =
         [[UIDocumentPickerViewController alloc] initForExportingURLs:files asCopy:YES];
     [(self.presentedViewController ?: self) presentViewController:picker animated:YES completion:nil];
+#endif
 }
 
 - (void)stageSaveImport:(NSArray<NSURL*>*)urls {
@@ -1273,10 +1537,14 @@ static constexpr std::array<const char*, 13> TouchControlNames{
             [written addObject:name];
         }
         [self settingsNotice:@"Selected save slots imported."];
+#if TARGET_OS_TV
+        [self backUpLocalSaves];
+#endif
     }]];
     [(self.presentedViewController ?: self) presentViewController:alert animated:YES completion:nil];
 }
 
+#if !TARGET_OS_TV
 - (void)documentPicker:(UIDocumentPickerViewController*)picker didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
     if ([self.pickerPurpose isEqualToString:@"model"]) {
         dispatch_async(dispatch_get_main_queue(), ^{ if (urls.count) [self installPreparedModel:urls.firstObject]; });
@@ -1286,7 +1554,10 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         dispatch_async(dispatch_get_main_queue(), ^{ [self stageSaveImport:urls]; });
         return;
     }
-    NSURL* inputURL = urls.firstObject;
+    [self importROM:urls.firstObject];
+}
+#endif
+- (void)importROM:(NSURL*)inputURL {
     if (!inputURL) return;
     if (self.live || self.importingROM || self.syncingDrive) return;
     self.importingROM = YES;
@@ -1302,14 +1573,24 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         NSFileManager* files = NSFileManager.defaultManager;
         if (!european && title != 0x0004000000125500ULL) {
             failure = @"Choose a decrypted USA Rev 1 or European Rev 1 cartridge.";
-        } else if (![files fileExistsAtPath:destination.path]) {
+        } else if (![files fileExistsAtPath:destination.path]
+#if TARGET_OS_TV
+                   || !TVPresentationReady(root)
+#endif
+                   ) {
+#if TARGET_OS_TV
+            const BOOL installed = [files fileExistsAtPath:destination.path];
+            failure = PrepareAppleROM(installed ? destination : inputURL, root, documents,
+                                      installed ? nil : destination, european);
+#else
             if (european) {
-                failure = ImportEuropeanROM(inputURL, root, documents, destination);
+                failure = PrepareAppleROM(inputURL, root, documents, destination, true);
             } else {
                 NSError* error = nil;
                 if (![files copyItemAtURL:inputURL toURL:destination error:&error])
                     failure = error.localizedDescription ?: @"Could not copy the selected cartridge.";
             }
+#endif
         }
         if (access) [inputURL stopAccessingSecurityScopedResource];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1329,6 +1610,9 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     if (self.importingROM) return;
     if (self.syncingDrive && !self.live) return;
     if (self.live) {
+#if TARGET_OS_TV
+        self.controllerUserInteractionEnabled = gameplayController() == nil;
+#endif
         launcherConfirmHeldOnStart = gameplayController().extendedGamepad.buttonA.pressed;
         [self stopLauncherInput];
         self.bottomTouchView.hidden = !airPlayDual;
@@ -1337,6 +1621,47 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         return;
     }
     if (![NSFileManager.defaultManager fileExistsAtPath:self.rom.path]) { [self chooseROM]; return; }
+#if TARGET_OS_TV
+    if (!TVPresentationReady(self.root)) {
+        NSURL* rom = self.rom;
+        NSURL* root = self.root;
+        const bool european = EuropeanPreview;
+        NSURL* source = [NSFileManager.defaultManager fileExistsAtPath:
+            [TVTestContent() URLByAppendingPathComponent:@"restoration/code.bps"].path]
+            ? TVTestContent() : self.documents;
+        self.importingROM = YES;
+        self.status.text = @"Preparing the ReMasked single-screen layout…";
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString* error = PrepareAppleROM(rom, root, source, nil, european);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.importingROM = NO;
+                self.status.text = error;
+                if (error) [self settingsNotice:error];
+                else [self startGame];
+            });
+        });
+        return;
+    }
+    if (!EuropeanPreview && Preference("CustomTextures", DefaultCustomTextures()) && DefaultCustomTextures())
+        setenv("REMASKED_TV_TEXTURE_ROOT", TVTexturePack().fileSystemRepresentation, 1);
+    else
+        unsetenv("REMASKED_TV_TEXTURE_ROOT");
+    if (![self restoreLocalSaves]) {
+        [self settingsNotice:@"Could not recover local saves. Try again before starting the game."];
+        return;
+    }
+#if defined(REMASKED_TV_CLOUD_CONTAINER)
+    ReMaskedTVCloudTick(true);
+    if (ReMaskedTVCloudBusy() || ReMaskedTVCloudConflict()) {
+        [self settingsNotice:ReMaskedTVCloudConflict()
+            ? @"Choose which saves to keep in Settings → Data."
+            : @"iCloud is checking for newer saves. Try again when the check finishes."];
+        return;
+    }
+#endif
+#endif
+    RefreshInstalledHudButtons(self.root,
+        [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"EuropeanSetup"]);
     coreMessage.clear();
     const bool software = Preference("SoftwareRenderer", 0);
     [self updateTouchPicture];
@@ -1350,6 +1675,14 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         {"citra_analog_function","c_stick"}
     };
     UpdateGraphicsOptions();
+#if TARGET_OS_TV
+    const CGRect pictureBounds = video.picture(self.screen.bounds);
+    NSLog(@"REMASKED_TV_GRAPHICS resolution_factor=%s textures=%s filter=%s picture=%.0fx%.0f screen=%.0fx%.0f",
+          options["citra_resolution_factor"].c_str(),
+          std::getenv("REMASKED_TV_TEXTURE_ROOT") ? "pack" : "HUD only",
+          options["citra_texture_filter"].c_str(), pictureBounds.size.width, pictureBounds.size.height,
+          self.view.bounds.size.width, self.view.bounds.size.height);
+#endif
     optionsChanged = false;
     retro_set_environment(environment);
     retro_set_input_poll([]{});
@@ -1395,16 +1728,25 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     self.bottomTouchView.hidden = !airPlayDual;
     [self showTouch];
     self.screen.preferredFramesPerSecond = info.timing.fps > 0 ? std::clamp((int)lround(info.timing.fps),30,60) : 60;
+#if TARGET_OS_TV
+    self.thirtyFPS = Preference("DisplayFrameRate", 0) == 1;
+    self.controllerUserInteractionEnabled = gameplayController() == nil;
+#endif
     self.screen.paused = NO;
     [self updateAirPlayIdleTimer];
     NSLog(@"REMASKED_AZAHAR_START Vulkan=%d coreHz=%.2f", !software,info.timing.fps);
 }
 - (void)pauseGame {
     self.screen.paused = YES;
+#if TARGET_OS_TV
+    self.controllerUserInteractionEnabled = YES;
+#endif
     [self updateAirPlayIdleTimer];
     self.bottomTouchView.hidden = YES;
     [self.bottomTouchView cancelTouch];
+#if !TARGET_OS_TV
     ReMaskedIOS_SetTouchControlsMenuVisible(1);
+#endif
     ReMaskedAzaharPublishTouchHud(nullptr);
     ReMaskedAzaharReleaseTouch();
     self.status.text = @"Game paused";
@@ -1421,10 +1763,12 @@ static constexpr std::array<const char*, 13> TouchControlNames{
             input:menuControllerInput inGame:self.live close:^{
             settingsBackHeldOnResume = gameplayController().extendedGamepad.buttonB.pressed;
             if (host.live) {
+                host.settingsButtonHeld = settingsBindingPressed();
                 [host startGame];
                 [host offerCloudSaveReload];
             }
         }];
+    if (self.live) [panel setControllerCloseBinding:settingsBindingPressed initiallyHeld:settingsBindingPressed()];
     panel.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:panel animated:NO completion:nil];
     NSLog(@"REMASKED_AZAHAR_SETTINGS running=%d",self.live);
@@ -1439,7 +1783,11 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Calibrate motion"
         message:@"Keep the device or controller still." preferredStyle:UIAlertControllerStyleAlert];
     [self.presentedViewController presentViewController:alert animated:YES completion:nil];
-    if ((external && !sensors) || (!external && !motion.deviceMotionAvailable)) {
+    bool available = sensors != nil;
+#if !TARGET_OS_TV
+    if (!external) available = motion.deviceMotionAvailable;
+#endif
+    if (!available) {
         alert.message = external ? @"Connect a controller with motion sensors." : @"Device motion is unavailable.";
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         return;
@@ -1457,12 +1805,18 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     }]];
     timer = [NSTimer scheduledTimerWithTimeInterval:.025 repeats:YES block:^(NSTimer* tick) {
         auto dialog = weakAlert;
+#if TARGET_OS_TV
+        const auto rotation = sensors.rotationRate;
+        const bool present = [GCController.controllers containsObject:controller];
+        if (present) {
+#else
         CMDeviceMotion* state = external ? nil : motion.deviceMotion;
         const auto rotation = external ? CMRotationRate{sensors.rotationRate.x, sensors.rotationRate.y,
             sensors.rotationRate.z} : state.rotationRate;
         const bool present = external ? [GCController.controllers containsObject:controller] : state != nil;
         if (present && (external || stamp != state.timestamp)) {
             stamp = state.timestamp;
+#endif
             if (std::hypot(rotation.x, rotation.y, rotation.z) < .09) {
                 ++samples;
                 (*sum)[0] += rotation.x;
@@ -1590,6 +1944,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         return Menu::WriteResult{};
     };
     controlsTab.Rows.push_back(std::move(aim));
+#if !TARGET_OS_TV
     auto motionDevice = PreferenceToggle("MotionDevice", "Motion device", false, settingsChanged);
     motionDevice.Kind = Menu::RowKind::Choice;
     motionDevice.Choices = {"Built-in device", "External controller"};
@@ -1606,8 +1961,10 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     motionDevice.Available = [] { return Preference("MotionSource", 1) != 0; };
     motionDevice.UnavailableReason = "Choose Automatic (stick + motion) first.";
     controlsTab.Rows.push_back(std::move(motionDevice));
+#endif
     controlsTab.Rows.push_back(PreferenceToggle("InvertMotionX", "Invert aim X", false, settingsChanged));
     controlsTab.Rows.push_back(PreferenceToggle("InvertMotionY", "Invert aim Y", false, settingsChanged));
+#if !TARGET_OS_TV
     touchTab.Rows.push_back(heading("Touch controls"));
     touchTab.Rows.push_back(PreferenceToggle("TouchVisible", "Show touch controls", true, settingsChanged));
     touchTab.Rows.push_back(PreferenceRow("TouchOpacity", "Touch-control opacity", 28, 0, 100, {}, percent));
@@ -1654,8 +2011,18 @@ static constexpr std::array<const char*, 13> TouchControlNames{
         touchTab.Rows.push_back(std::move(size));
     }
 
+#endif
     graphicsTab.Rows.push_back(heading("Display"));
-    auto picture = PreferenceRow("PictureAspect", "Aspect ratio", 0, 0, 3, [self] {
+#if TARGET_OS_TV
+    auto frameRate = PreferenceRow("DisplayFrameRate", "Display frame rate", 0, 0, 1, [self] {
+        self.thirtyFPS = Preference("DisplayFrameRate", 0) == 1;
+    });
+    frameRate.Kind = Menu::RowKind::Choice;
+    frameRate.Choices = {"60 FPS", "30 FPS"};
+    frameRate.Help = "30 FPS presents every other frame. Game speed and audio timing stay the same.";
+    graphicsTab.Rows.push_back(std::move(frameRate));
+#endif
+    auto picture = PreferenceRow("PictureAspect", "Aspect ratio", DefaultPictureAspect, 0, 3, [self] {
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
     });
@@ -1673,7 +2040,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     graphicsTab.Rows.push_back(std::move(renderer));
     graphicsTab.Rows.push_back(heading("Rendering"));
     const auto refreshGraphics = [self] { if (self.live) UpdateGraphicsOptions(); };
-    auto resolution = PreferenceRow("Resolution", "Internal resolution", 0, 0, MaxInternalResolutionScale - 1, refreshGraphics);
+    auto resolution = PreferenceRow("Resolution", "Internal resolution", DefaultResolutionPreference, 0, MaxInternalResolutionScale - 1, refreshGraphics);
     resolution.Kind = Menu::RowKind::Choice;
     for (int scale = 1; scale <= MaxInternalResolutionScale; ++scale)
         resolution.Choices.push_back(std::to_string(scale) + "× · " +
@@ -1692,16 +2059,36 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     shaders.UnavailableReason = "Available from startup Settings with Metal via MoltenVK selected.";
     graphicsTab.Rows.push_back(std::move(shaders));
     graphicsTab.Rows.push_back(heading("Custom textures"));
-    auto customTextures = PreferenceToggle("CustomTextures", "Use custom textures", true);
+    auto customTextures = PreferenceToggle("CustomTextures", "Use custom textures", DefaultCustomTextures());
+#if TARGET_OS_TV
+    customTextures.Available = [] { return !EuropeanPreview && DefaultCustomTextures(); };
+    customTextures.UnavailableReason = "This cartridge has no optional texture pack installed.";
+    customTextures.Help = self.live ? "Save and reopen ReMasked to apply the change. The ReMasked HUD stays on."
+                                    : "Applies when you start the game. The ReMasked HUD stays on.";
+    graphicsTab.Rows.push_back(std::move(customTextures));
+    if (self.live) {
+        auto activePack = info("Active textures", "");
+        activePack.DynamicText = [] {
+            const bool active = std::getenv("REMASKED_TV_TEXTURE_ROOT") != nullptr;
+            const bool requested = !EuropeanPreview && DefaultCustomTextures()
+                && Preference("CustomTextures", DefaultCustomTextures());
+            if (active == requested) return active ? "Custom pack enabled" : "ReMasked HUD only";
+            return active ? "Custom pack active until relaunch" : "Custom pack enabled on next launch";
+        };
+        graphicsTab.Rows.push_back(std::move(activePack));
+    }
+#else
     customTextures.Available = stopped;
     customTextures.UnavailableReason = "Change custom textures from startup Settings.";
     graphicsTab.Rows.push_back(std::move(customTextures));
+#endif
     graphicsTab.Rows.push_back(heading("Camera"));
     constexpr int defaultCameraDistance = 100;
     auto cameraDistance = PreferenceRow("CameraDistance", "Camera Distance (x)",
                                         defaultCameraDistance, 50, 300, settingsChanged, multiplier);
     cameraDistance.DefaultValue = defaultCameraDistance;
     graphicsTab.Rows.push_back(std::move(cameraDistance));
+#if !TARGET_OS_TV
     graphicsTab.Rows.push_back(heading("Casting"));
     auto airPlay = PreferenceRow("AirPlayMode", "Cast layout", int(AirPlayMode::SingleScreen),
                                  int(AirPlayMode::SingleScreen), int(AirPlayMode::TopScreen),
@@ -1710,6 +2097,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     airPlay.Choices = {"AirPlay single screen gameplay", "AirPlay top screen"};
     airPlay.Help = "Connect from Screen Mirroring in Control Center. Single screen uses the iPhone as a touch controller. Top screen puts the touchable 3DS bottom screen between the iPhone’s controls.";
     graphicsTab.Rows.push_back(std::move(airPlay));
+#endif
 
     audioTab.Rows.push_back(heading("Audio"));
     auto volume = PreferenceRow("Volume", "Volume", 100, 0, 100, [] {
@@ -1849,7 +2237,9 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     resetDifficulty.UnavailableReason = "Reset difficulty from startup Settings.";
     difficulty.Rows.push_back(std::move(resetDifficulty));
 
-    auto model = action("Import prepared player model", "Choose a prepared MM3D actor or folder from Files.",
+    auto model = action("Import prepared player model",
+                        TARGET_OS_TV ? "Import the prepared Link actor transferred from your Mac."
+                                     : "Choose a prepared MM3D actor or folder from Files.",
                         [self] { [self choosePreparedModel]; });
     model.Available = stopped;
     model.UnavailableReason = "Change models from startup Settings.";
@@ -1864,6 +2254,48 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     NSString* build = [appBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
     if (version.length) aboutTab.Rows.push_back(info("Version", version.UTF8String));
     if (build.length) aboutTab.Rows.push_back(info("Build", build.UTF8String));
+#if TARGET_OS_TV
+    dataTab.Rows.push_back(heading("iCloud saves"));
+#if defined(REMASKED_TV_CLOUD_CONTAINER)
+    Menu::Row cloud;
+    cloud.Key = "Sync saves with iCloud";
+    cloud.Kind = Menu::RowKind::Toggle;
+    cloud.Help = "Checks for and backs up permanent save slots. iCloud downloads are applied when the game is closed.";
+    cloud.Read = [] { return ReMaskedTVCloudEnabled() ? 1 : 0; };
+    cloud.Write = [self](int value) {
+        ReMaskedTVCloudSetEnabled(value != 0);
+        [self updateTVCloud];
+        return Menu::WriteResult{};
+    };
+    dataTab.Rows.push_back(std::move(cloud));
+    auto cloudStatus = info("iCloud status", "");
+    cloudStatus.DynamicText = [] {
+        char value[512]{};
+        ReMaskedTVCloudStatus(value, sizeof(value));
+        return std::string(value);
+    };
+    dataTab.Rows.push_back(std::move(cloudStatus));
+    auto checkCloud = action("Check iCloud now", "Checks for newer permanent saves.", [self] {
+        ReMaskedTVCloudRequest();
+        [self updateTVCloud];
+    });
+    checkCloud.Available = [] { return ReMaskedTVCloudEnabled() && !ReMaskedTVCloudBusy(); };
+    checkCloud.UnavailableReason = "Enable iCloud save sync or wait for the current check.";
+    dataTab.Rows.push_back(std::move(checkCloud));
+    for (const bool useCloud : {false, true}) {
+        auto resolve = action(useCloud ? "Use iCloud saves" : "Use Apple TV saves",
+            "Resolve different progress after the game has closed.", [self,useCloud] {
+                ReMaskedTVCloudResolve(useCloud);
+                [self updateTVCloud];
+            });
+        resolve.Available = [self] { return !self.live && ReMaskedTVCloudConflict(); };
+        resolve.UnavailableReason = "Available at startup when the saves differ.";
+        dataTab.Rows.push_back(std::move(resolve));
+    }
+#else
+    dataTab.Rows.push_back(info("Save storage", "On this Apple TV. iCloud requires a build signed with your own cloud container."));
+#endif
+#else
     using ReMaskedDrive::Content;
     using ReMaskedDrive::Resolution;
     auto folder = info("Current data folder", "");
@@ -1889,20 +2321,26 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     sync.Available = [driveReady] { return driveReady() && Preference("ICloudDriveEnabled", 1); };
     sync.UnavailableReason = "Enable iCloud Drive from startup Settings.";
     if (!EuropeanPreview) dataTab.Rows.push_back(std::move(sync));
+#endif
     auto rom = action("Choose ROM",
-        "Choose USA Rev 1 or European Rev 1. European setup reads the verified Restoration files from the app’s restoration folder in Files.",
+        TARGET_OS_TV ? "Import a supported decrypted cartridge transferred from your Mac."
+                     : "Choose USA Rev 1 or European Rev 1. European setup reads the verified Restoration files from the app’s restoration folder in Files.",
         [self] { [self chooseROM]; });
     rom.Available = stopped;
     rom.UnavailableReason = "Choose the ROM from startup Settings.";
     dataTab.Rows.push_back(std::move(rom));
+#if !TARGET_OS_TV
     auto import = action("Import saves", "Select save0.bin, save1.bin or save2.bin.", [self] { [self importSaves]; });
     import.Available = stopped;
     import.UnavailableReason = "Import saves from startup Settings.";
     dataTab.Rows.insert(dataTab.Rows.begin(), std::move(import));
-    auto exportSaves = action("Export saves", "Copy save slots to a folder in Files.", [self] { [self exportSaves]; });
+    auto exportSaves = action("Export saves",
+        TARGET_OS_TV ? "Prepare save slots for transfer to your Mac." : "Copy save slots to a folder in Files.",
+        [self] { [self exportSaves]; });
     exportSaves.Available = stopped;
     exportSaves.UnavailableReason = "Export saves from startup Settings.";
     dataTab.Rows.insert(dataTab.Rows.begin() + 1, std::move(exportSaves));
+#endif
     Menu::Row icons;
     icons.Kind = Menu::RowKind::Choice;
     icons.Key = "App icon";
@@ -2004,7 +2442,11 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     cheatsTab.Rows.push_back(action("Turn off all infinite cheats", "", [] {
         remasked_set_continuous_cheat(-1, false);
     }));
-    for (auto* tab : {&generalTab, &controlsTab, &touchTab, &graphicsTab, &modelsTab, &audioTab,
+    for (auto* tab : {&generalTab, &controlsTab,
+#if !TARGET_OS_TV
+                      &touchTab,
+#endif
+                      &graphicsTab, &modelsTab, &audioTab,
                       &hudTab, &restoration, &qualityTab, &cheatsTab, &difficulty, &dataTab, &aboutTab})
         document.Tabs.push_back(std::move(*tab));
     return document;
@@ -2022,47 +2464,95 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     const double now = CACurrentMediaTime();
     GCController* controller = gameplayController();
     GCExtendedGamepad* pad = controller.extendedGamepad;
+#if TARGET_OS_TV
+    // While playing, send controller presses only to the gamepad profile.
+    // UIKit can otherwise also handle B as the system Back button.
+    if (self.controllerUserInteractionEnabled != (pad == nil))
+        self.controllerUserInteractionEnabled = pad == nil;
+#endif
     const bool settingsDown = sampleFrameInput(controller, pad);
     const bool openSettings = settingsDown && !self.settingsButtonHeld;
     self.settingsButtonHeld = settingsDown;
     if (openSettings) { [self openSettings]; return; }
-    const double startRun = CACurrentMediaTime();
+    const double inputEnd = CACurrentMediaTime();
     const double gap = self.last ? (now-self.last)*1000 : 0;
     self.last = now;
     self.frames++;
     if (gap > 50) self.hitches++;
     self.worst = std::max(self.worst,gap);
+    // Keep the core at 60 ticks even when presenting 30 frames. The previous
+    // tick gives Vulkan a display interval to finish rendering. Present before
+    // the next core tick can reuse the same image, keeping both GPU waits.
+#if TARGET_OS_TV
+    const bool limitPresentation = self.thirtyFPS;
+    const bool presentPreviousFrame = limitPresentation && self.frames > 1;
+#else
+    constexpr bool limitPresentation = false;
+    constexpr bool presentPreviousFrame = false;
+#endif
+    const bool present = !limitPresentation || self.frames % 2 == 1;
+    const bool capture = captureFrameTiming();
+    RetroVideo::PresentTiming presentTiming;
+    double videoMs = 0;
+    const auto presentFrame = [&] {
+        const double started = CACurrentMediaTime();
+        if (video.present(view, airPlayScreen, airPlayDual, capture ? &presentTiming : nullptr))
+            [self updateTouchPicture];
+        videoMs = (CACurrentMediaTime()-started)*1000;
+    };
+    if (present && presentPreviousFrame) presentFrame();
+    const double startRun = CACurrentMediaTime();
     retro_run();
-    if (self.frames == 1) NSLog(@"REMASKED_AZAHAR_FIRST_TICK");
     const double endRun = CACurrentMediaTime();
-    if (video.present(view, airPlayScreen, airPlayDual)) [self updateTouchPicture];
-    const double inputMs = (startRun-now)*1000, coreMs = (endRun-startRun)*1000;
-    const double videoMs = (CACurrentMediaTime()-endRun)*1000;
-    if (gap >= 100 || coreMs >= 100 || videoMs >= 100)
-        NSLog(@"REMASKED_AZAHAR_HITCH frame=%lu gapMs=%.1f inputMs=%.1f coreMs=%.1f videoMs=%.1f",
-              (unsigned long)self.frames,gap,inputMs,coreMs,videoMs);
+    double backupMs = 0;
+#if TARGET_OS_TV
+    static double nextLocalBackup = 0;
+    if (now >= nextLocalBackup) {
+        nextLocalBackup = now + 2;
+        [self backUpLocalSaves];
+        backupMs = (CACurrentMediaTime()-endRun)*1000;
+    }
+#endif
+    if (self.frames == 1) NSLog(@"REMASKED_AZAHAR_FIRST_TICK");
+    if (present && !presentPreviousFrame) presentFrame();
+    const double inputMs = (inputEnd-now)*1000, coreMs = (endRun-startRun)*1000;
+    if (gap >= 100 || coreMs >= 100 || videoMs >= 100 || backupMs >= 100)
+        NSLog(@"REMASKED_AZAHAR_HITCH frame=%lu gapMs=%.1f inputMs=%.1f coreMs=%.1f videoMs=%.1f backupMs=%.1f",
+              (unsigned long)self.frames,gap,inputMs,coreMs,videoMs,backupMs);
 
-    static const bool captureTiming = getenv("REMASKED_CONTROLLER_TIMING") != nullptr;
-    if (captureTiming) {
-        static unsigned frames, slowFrames;
-        static double totalGap, totalInput, totalCore, totalVideo;
-        static bool hadController, hadAirPlay, hadDual;
+    if (capture) {
+        static unsigned frames, slowFrames, presentedFrames;
+        static double totalGap, totalInput, totalCore, totalVideo, maxBackup;
+        static RetroVideo::PresentTiming totalWait;
+        static bool hadController, hadAirPlay, hadDual, wasLimited;
         const bool connected = pad != nil, external = airPlayScreen != nil;
-        if (connected != hadController || external != hadAirPlay || airPlayDual != hadDual) {
+        if (connected != hadController || external != hadAirPlay || airPlayDual != hadDual ||
+            limitPresentation != wasLimited) {
             NSLog(@"REMASKED_FRAME_MODE controller=%d airPlay=%d dual=%d", connected, external, airPlayDual);
             hadController = connected; hadAirPlay = external; hadDual = airPlayDual;
-            frames = slowFrames = 0;
-            totalGap = totalInput = totalCore = totalVideo = 0;
+            wasLimited = limitPresentation;
+            frames = slowFrames = presentedFrames = 0;
+            totalGap = totalInput = totalCore = totalVideo = maxBackup = 0;
+            totalWait = {};
+            capturedAudioFrames.exchange(0, std::memory_order_relaxed);
         }
         if (gap > 0) {
             totalGap += gap; totalInput += inputMs; totalCore += coreMs; totalVideo += videoMs;
+            maxBackup = std::max(maxBackup, backupMs);
+            totalWait.vulkanWaitMs += presentTiming.vulkanWaitMs;
+            totalWait.drawableWaitMs += presentTiming.drawableWaitMs;
+            totalWait.metalWaitMs += presentTiming.metalWaitMs;
+            presentedFrames += present;
             slowFrames += gap > 33.4;
             if (++frames == 120) {
-                NSLog(@"REMASKED_FRAME_TIMING controller=%d airPlay=%d dual=%d fps=%.1f slow=%u inputMs=%.2f coreMs=%.2f videoMs=%.2f",
-                      connected, external, airPlayDual, 1000*frames/totalGap, slowFrames,
-                      totalInput/frames,totalCore/frames,totalVideo/frames);
-                frames = slowFrames = 0;
-                totalGap = totalInput = totalCore = totalVideo = 0;
+                const auto audioFrames = capturedAudioFrames.exchange(0, std::memory_order_relaxed);
+                NSLog(@"REMASKED_FRAME_TIMING controller=%d airPlay=%d dual=%d fps=%.1f presentHz=%.1f slow=%u inputMs=%.2f coreMs=%.2f videoMs=%.2f backupMaxMs=%.2f audioFramesPerSecond=%.0f vkWaitMs=%.2f drawableMs=%.2f metalWaitMs=%.2f",
+                      connected, external, airPlayDual, 1000*frames/totalGap, 1000*presentedFrames/totalGap, slowFrames,
+                      totalInput/frames,totalCore/frames,totalVideo/frames,maxBackup,1000.0*audioFrames/totalGap,
+                      totalWait.vulkanWaitMs/frames,totalWait.drawableWaitMs/frames,totalWait.metalWaitMs/frames);
+                totalWait = {};
+                frames = slowFrames = presentedFrames = 0;
+                totalGap = totalInput = totalCore = totalVideo = maxBackup = 0;
             }
         }
     }

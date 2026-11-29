@@ -54,6 +54,30 @@ template<class M> bool VisibilityCodeMatches(M& m){
         {0x7d42c8,0xe2033902},{0x7d43dc,0xe3550000}}})if(m.Read(pc)!=std::optional<U32>(word))return false;
     return true;
 }
+
+// The native HUD's instrument selector checks ownership first, then gates the
+// form-specific art on a mask. Restoration mirrors this icon onto D-pad Right.
+// Keep the selection table and its Human/Fierce Deity fallback. Allow the
+// current form to select the artwork regardless of the extra display mask.
+constexpr U32 InstrumentMaskBranch = 0x59aa64;
+constexpr U32 InstrumentMaskWord = 0x0a00002b;
+inline U32 InstrumentIconInstruction(U32 pc, U32 word) {
+    return pc == InstrumentMaskBranch && word == InstrumentMaskWord ? 0xe1a00000 : word;
+}
+template<class M> bool InstrumentIconCodeMatches(M& m) {
+    constexpr std::array<std::pair<U32, U32>, 19> guards{{
+        {0x59aa18, 0xe594007c}, {0x59aa28, 0xebf1998c}, {0x59aa2c, 0xe25060ff},
+        {0x59aa4c, 0x0a000035}, {0x59aa54, 0xe5d501ff}, {0x59aa60, 0xe1120011},
+        {InstrumentMaskBranch, InstrumentMaskWord},
+        {0x59aa68, 0xe3500004}, {0x59aa6c, 0x379ff100}, {0x59aa70, 0xea000028},
+        {0x59aa74, 0x0059ab18}, {0x59aa78, 0x0059aae8}, {0x59aa7c, 0x0059aaf8}, {0x59aa80, 0x0059ab08},
+        {0x59aaf0, 0xe3a0102e}, {0x59ab00, 0xe3a0102f}, {0x59ab10, 0xe3a0102d},
+        {0x59ab20, 0xe3a01000}, {0x601a1c, 0xe92d4070},
+    }};
+    return std::all_of(guards.begin(), guards.end(), [&](const auto& guard) {
+        return m.Read(guard.first) == std::optional<U32>(guard.second);
+    });
+}
 struct Hook {
     DoubleTime::Hook helper;
     using Write=NativeInventory::Hook::Write;

@@ -1387,7 +1387,11 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 bool sync=vsync.load()!=0;
                 if(AndroidMenuStyle::Checkbox("VSync",&sync))set_vsync.store(sync);
                 bool disk=cache.load()!=0;
+#ifdef ANDROID
+                if(AndroidMenuStyle::Checkbox("Disk Shader Cache",&disk))set_cache.store(disk);
+#else
                 if(AndroidMenuStyle::Checkbox("Remember compiled shaders",&disk))set_cache.store(disk);
+#endif
                 help_text("Shader cache changes apply fully on the next launch.");
                 bool hardware=hardware_shaders.load()!=0;
                 ImGui::BeginDisabled(state.settings.interpolation_60fps);

@@ -1,7 +1,7 @@
-name: Majora ReMasked iOS (unsigned)
+name: Majora ReMasked Apple (unsigned)
 on:
   push:
-    branches: [ios-unsigned-release]
+    branches: [ios-unsigned-release, release-0.4.7]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +9,18 @@ concurrency:
   group: mm3d-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  ios:
+  apple:
+    name: ${{ matrix.label }} (unsigned)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            sdk: iphoneos
+            label: iOS
+          - platform: tvos
+            sdk: appletvos
+            label: tvOS
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -25,19 +36,21 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk "${{ matrix.sdk }}" --show-sdk-version
           command -v cmake
           command -v ninja
       - name: Build and audit unsigned package
+        env:
+          REMASKED_APPLE_PLATFORM: ${{ matrix.platform }}
         run: bash tools/mm3d/ios/build-ci.sh
       - name: Archive and audit source
         run: |
-          python3 tools/mm3d/package_source.py artifacts/Majora-ReMasked-iOS-Source.tar.gz
-          python3 tools/mm3d/check_release_privacy.py artifacts/Majora-ReMasked-iOS-Source.tar.gz
+          python3 tools/mm3d/package_source.py artifacts/Majora-ReMasked-${{ matrix.label }}-Source.tar.gz
+          python3 tools/mm3d/check_release_privacy.py artifacts/Majora-ReMasked-${{ matrix.label }}-Source.tar.gz
       - uses: actions/upload-artifact@v7
         with:
-          name: Majora-ReMasked-iOS-arm64-Unsigned-${{ github.sha }}
+          name: Majora-ReMasked-${{ matrix.label }}-arm64-Unsigned-${{ github.sha }}
           path: |
-            artifacts/Majora-ReMasked-*-iOS-arm64-Unsigned.ipa
-            artifacts/Majora-ReMasked-iOS-Source.tar.gz
+            artifacts/Majora-ReMasked-*-${{ matrix.label }}-arm64-Unsigned.ipa
+            artifacts/Majora-ReMasked-${{ matrix.label }}-Source.tar.gz
           if-no-files-found: error

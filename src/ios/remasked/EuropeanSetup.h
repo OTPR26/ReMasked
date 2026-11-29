@@ -7,4 +7,8 @@
 uint64_t CartridgeProgramID(NSURL* input);
 
 // Returns an error message or nil after installing the verified ROM and HUD.
-NSString* ImportEuropeanROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL* destination);
+NSString* PrepareAppleROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL* destination,
+                          bool european);
+
+// Refreshes only recognized ReMasked HUD artwork before the core loads it.
+void RefreshInstalledHudButtons(NSURL* dataRoot, NSURL* resources);

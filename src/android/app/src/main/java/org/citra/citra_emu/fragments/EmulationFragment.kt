@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -26,8 +27,10 @@ import android.view.Choreographer
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -54,7 +57,11 @@ import androidx.preference.PreferenceManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import java.io.File
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.citra.citra_emu.features.settings.model.DekuiSettingsBridge
@@ -482,6 +489,11 @@ class EmulationFragment :
         if (showLoadingCard) {
             GameIconUtils.loadGameIcon(requireActivity(), game, binding.loadingImage)
             binding.loadingTitle.text = game.title
+        } else {
+            binding.loadingImage.visibility = View.GONE
+            binding.loadingTitle.visibility = View.GONE
+            binding.loadingText.setText(R.string.starting_game)
+            binding.loadingProgressText.visibility = View.GONE
         }
 
         viewLifecycleOwner.lifecycleScope.apply {
@@ -520,41 +532,41 @@ class EmulationFragment :
 
             if (showLoadingCard) launch {
                 repeatOnLifecycle(Lifecycle.State.CREATED) {
-                    emulationViewModel.shaderProgress.collectLatest {
-                        if (it > 0 && it != emulationViewModel.totalShaders.value) {
-                            binding.loadingProgressIndicator.isIndeterminate = false
-                            binding.loadingProgressText.visibility = View.VISIBLE
-                            binding.loadingProgressText.text = String.format(
-                                "%d/%d",
-                                emulationViewModel.shaderProgress.value,
-                                emulationViewModel.totalShaders.value
-                            )
-
-                            if (it < binding.loadingProgressIndicator.max) {
-                                binding.loadingProgressIndicator.progress = it
-                            }
-                        }
-
-                        if (it == emulationViewModel.totalShaders.value) {
+                    emulationViewModel.shaderProgress.collectLatest { progress ->
+                        if (progress != null) {
+                            binding.loadingText.text = progress.message
+                        } else {
                             binding.loadingText.setText(R.string.loading)
-                            binding.loadingProgressIndicator.isIndeterminate = true
-                            binding.loadingProgressText.visibility = View.GONE
                         }
+                        val total = progress?.total ?: 0
+                        val indicator = binding.loadingProgressIndicator
+                        val determinate = total > 1
+                        indicator.isIndeterminate = !determinate
+                        if (determinate && progress != null) {
+                            val current = progress.current.coerceIn(0, total)
+                            indicator.max = total
+                            indicator.setProgressCompat(current, false)
+                            binding.loadingProgressText.text = getString(
+                                R.string.shader_cache_progress, current, total
+                            )
+                        }
+                        binding.loadingProgressText.visibility = if (determinate) View.VISIBLE else View.GONE
                     }
                 }
             }
-            if (showLoadingCard) launch {
-                repeatOnLifecycle(Lifecycle.State.CREATED) {
-                    emulationViewModel.totalShaders.collectLatest {
-                        binding.loadingProgressIndicator.max = it
-                    }
-                }
-            }
-            if (showLoadingCard) launch {
-                repeatOnLifecycle(Lifecycle.State.CREATED) {
-                    emulationViewModel.shaderMessage.collectLatest {
-                        if (it != "") {
-                            binding.loadingText.text = it
+            if (!showLoadingCard) launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    emulationViewModel.showStartup.collectLatest { visible ->
+                        binding.loadingIndicator.visibility = if (visible) View.VISIBLE else View.GONE
+                        if (visible) {
+                            emulationViewModel.emulationStarted.first { it }
+                            val surface = binding.surfaceEmulation
+                            // The renderer can submit black frames during startup. Wait for
+                            // the title art to draw, or let the player through on a stalled surface.
+                            withTimeoutOrNull(90_000) {
+                                while (!hasStartupPicture(surface)) delay(250)
+                            }
+                            emulationViewModel.setShowStartup(false)
                         }
                     }
                 }
@@ -581,6 +593,38 @@ class EmulationFragment :
 
         setInsets()
     }
+
+    private suspend fun hasStartupPicture(surface: SurfaceView): Boolean =
+        suspendCancellableCoroutine { result ->
+            if (!surface.holder.surface.isValid) {
+                result.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val sample = Bitmap.createBitmap(64, 40, Bitmap.Config.ARGB_8888)
+            try {
+                PixelCopy.request(surface, sample, { status ->
+                    var visiblePixels = 0
+                    if (status == PixelCopy.SUCCESS) {
+                        // Check the center for title artwork. The loading mask at the
+                        // bottom right and Android's touch overlay do not count.
+                        for (y in 10 until 30) {
+                            for (x in 16 until 48) {
+                                val pixel = sample.getPixel(x, y)
+                                if ((pixel shr 16 and 255) > 32 ||
+                                    (pixel shr 8 and 255) > 32 || (pixel and 255) > 32
+                                ) visiblePixels++
+                            }
+                        }
+                    }
+                    sample.recycle()
+                    if (result.isActive) result.resume(visiblePixels >= 16)
+                }, Handler(Looper.getMainLooper()))
+            } catch (_: IllegalArgumentException) {
+                // The view can lose its surface between the check and the copy.
+                sample.recycle()
+                if (result.isActive) result.resume(false)
+            }
+        }
 
     private fun showReMaskedTouchAppearance() {
         val content=android.widget.LinearLayout(requireContext()).apply {

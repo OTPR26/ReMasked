@@ -175,10 +175,12 @@ static bool HandleCoreError(Core::System::ResultStatus result, const std::string
 static void LoadDiskCacheProgress(VideoCore::LoadCallbackStage stage, int progress, int max,
                                   const std::string& object) {
     JNIEnv* env = IDCache::GetEnvForThread();
+    jstring label = env->NewStringUTF(object.c_str());
     env->CallStaticVoidMethod(IDCache::GetDiskCacheProgressClass(),
                               IDCache::GetDiskCacheLoadProgress(),
                               IDCache::GetJavaLoadCallbackStage(stage), static_cast<jint>(progress),
-                              static_cast<jint>(max), env->NewStringUTF(object.c_str()));
+                              static_cast<jint>(max), label);
+    env->DeleteLocalRef(label);
 }
 
 static Camera::NDK::Factory* g_ndk_factory{};
@@ -270,6 +272,12 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
 
     // Read launcher settings before the windows calculate their initial picture bounds.
     Config{};
+#ifdef ENABLE_MM3D_PRESENTATION
+    LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
+    if (Settings::values.use_disk_shader_cache.GetValue()) {
+        LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Decompile, 0, 0, "");
+    }
+#endif
     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
     EGLContext* shared_context;
     switch (graphics_api) {
@@ -358,13 +366,28 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
     stop_run = false;
     pause_emulation = false;
 
+#ifndef ENABLE_MM3D_PRESENTATION
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
+#endif
 
     system.GPU().ApplyPerProgramSettings(program_id);
 
-    std::unique_ptr<Frontend::GraphicsContext> cpu_context;
-    system.GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(stop_run,
-                                                                   &LoadDiskCacheProgress);
+    VideoCore::DiskResourceLoadCallback cache_progress;
+    if (Settings::values.use_disk_shader_cache.GetValue()) {
+#ifndef ENABLE_MM3D_PRESENTATION
+        LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Decompile, 0, 0, "");
+#endif
+        cache_progress = [](VideoCore::LoadCallbackStage stage, std::size_t progress,
+                            std::size_t total, const std::string& object) {
+            // The renderer can send its own lifecycle events. Only RunCitra
+            // knows when the full startup cache load has finished.
+            if (stage == VideoCore::LoadCallbackStage::Decompile ||
+                stage == VideoCore::LoadCallbackStage::Build) {
+                LoadDiskCacheProgress(stage, progress, total, object);
+            }
+        };
+    }
+    system.GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(stop_run, cache_progress);
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
 

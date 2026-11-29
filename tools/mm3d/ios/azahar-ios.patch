@@ -1716,7 +1716,7 @@
 +} // namespace MM3D::AzaharGameplay
 --- /dev/null
 +++ b/src/core/arm/fastinterp/remasked_hud_draw.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,144 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include "mm3d/player_hud.h"
@@ -1730,6 +1730,7 @@
 +    PlayerHud::Hook helper;
 +    using Write = PlayerHud::Hook::Write;
 +    std::vector<std::vector<Write>> frames;
++    std::optional<std::array<float, 2>> dpad_shift;
 +
 +    template<class Memory> void Begin(Memory& m, u32 layout, bool touch, bool airPlayTop = false) {
 +        using namespace NativeInventory;
@@ -1753,26 +1754,27 @@
 +        const float right = side - RemaskedPictureRightInset.load();
 +        const auto shift = [&](std::initializer_list<const char*> group,
 +                               float offset_x = 0, float offset_y = 0,
-+                               bool anchor = false, bool from_right = false) {
++                               bool anchor = false, bool from_right = false) -> std::array<float, 2> {
 +            PlayerHud::Bounds bounds;
 +            for (const char* name : group) {
 +                const u32 node = find(name);
 +                PlayerHud::Bounds part;
 +                if (node && helper.Measure(m, node, part, true)) bounds.Add(part);
 +            }
-+            if (!bounds.Valid() || bounds.right - bounds.left > 165.f) return;
++            if (!bounds.Valid() || bounds.right - bounds.left > 165.f) return {};
 +            if (anchor) {
 +                offset_x -= from_right ? bounds.right : bounds.left;
 +                offset_y -= bounds.top;
 +            }
 +            const float minimum = 4.f - left - bounds.left, maximum = 396.f + right - bounds.right;
-+            if (minimum > maximum) return;
++            if (minimum > maximum) return {};
 +            const float dx = std::clamp(offset_x, minimum, maximum);
-+            if (dx == 0 && offset_y == 0) return;
++            if (dx == 0 && offset_y == 0) return {};
 +            for (const char* name : group) {
 +                const u32 node = find(name);
 +                if (node) helper.helper.Transform(m, node, writes, seen, {1, 0, 0, 1, dx, offset_y});
 +            }
++            return {dx, offset_y};
 +        };
 +        shift({"heart_status"}, (touch ? 0.f : 8.8f) - left);
 +        shift({"rupee_g", "key_g"}, -left);
@@ -1794,7 +1796,40 @@
 +                         21.6f + HudAdjustments::Y(part) - bounds.top * sy});
 +                }
 +            }
-+            shift({"hud_dpad", "chat_alart"}, -left, airPlayTop ? 37.f : 6.f);
++            const float dpad_drop = airPlayTop ? 37.f : 6.f;
++            if (find("hud_dpad")) dpad_shift = shift({"hud_dpad"}, -left, dpad_drop);
++            const auto [dpad_x, dpad_y] = dpad_shift.value_or(std::array{0.f, 0.f});
++            if (const u32 fairy = find("chat_alart")) {
++                // Hud and Hud2 draw separately. Give Tatl the same clamped
++                // margin as the instrument instead of clamping her alone.
++                if (dpad_shift)
++                    helper.helper.Transform(m, fairy, writes, seen, {1, 0, 0, 1, dpad_x, dpad_y});
++                else
++                    shift({"chat_alart"}, -left, dpad_drop);
++            }
++            // The cross is a child of the heart layout, not of the D-pad.
++            // Anchor it to the midpoint of the live icon slots after applying the display margins.
++            if (const u32 cross = find("always_dpad_outline")) {
++                const auto measure = [&](const char* name) {
++                    PlayerHud::Bounds bounds;
++                    if (const u32 node = find(name)) helper.Measure(m, node, bounds);
++                    return bounds;
++                };
++                auto first = measure("icon_l_container"), second = measure("icon_r_container");
++                if (!first.Valid() || !second.Valid()) {
++                    first = measure("icon_u_container");
++                    second = measure("icon_d_container");
++                }
++                PlayerHud::Bounds outline;
++                if (first.Valid() && second.Valid() && helper.Measure(m, cross, outline)) {
++                    const float x = (first.left + first.right + second.left + second.right) * .25f;
++                    const float y = (first.top + first.bottom + second.top + second.bottom) * .25f;
++                    const float dx = x + dpad_x - (outline.left + outline.right) * .5f;
++                    const float dy = y + dpad_y - (outline.top + outline.bottom) * .5f;
++                    if (std::abs(dx - dpad_x) < 70.f && std::abs(dy - dpad_y) < 70.f)
++                        helper.helper.Transform(m, cross, writes, seen, {1, 0, 0, 1, dx, dy});
++                }
++            }
 +            if (airPlayTop) {
 +                // Use the approved phone HUD's native-coordinate anchors.
 +                // L sits below the magic bar, while R sits above the face buttons.
@@ -1931,12 +1966,13 @@
 +}
 --- /dev/null
 +++ b/src/core/arm/fastinterp/remasked_player_hud.h
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,335 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include "mm3d/hud_adjustments.h"
 +#include "mm3d/native_inventory.h"
 +#include "mm3d/touch_hud.h"
++#include "mm3d/tatl_hud.h"
 +namespace MM3D::PlayerHud {
 +using namespace NativeInventory;
 +using namespace HudAdjustments;
@@ -1971,6 +2007,7 @@
 +    // Tatl (Hud.chat_alart) belongs to the D-pad in Hud2. Keep the native
 +    // upper-left bounds so both layouts use the same anchor and vertical push.
 +    // Cache bounds, not a transform: slider changes apply in either draw order.
++    Bounds tatl_right_slot;
 +    std::array<Bounds,3> upper_bounds; // Dpad, Magic, Hearts
 +    template<class M> bool Measure(M& m,U32 node,Bounds& bounds,bool visibleOnly=false) {
 +        std::vector<Write> unused;std::vector<U32> nodes;
@@ -2255,6 +2292,8 @@
 +            for(auto w:fades)m.Write(w.address,w.after);
 +            frames.back().insert(frames.back().end(),fades.begin(),fades.end());
 +        }
++        const auto touch = TouchHud::Snapshot();
++        TatlHud::PlaceCue(m,*this,tatl_right_slot,nodes,hud,hud2,touch);
 +        PlaceTouchHud(m,nodes,hud,hud2);
 +    }
 +    template<class M> void End(M& m){if(frames.empty())return;
@@ -2491,7 +2530,7 @@
 +} // namespace Core::FastInterp
 --- /dev/null
 +++ b/src/core/arm/fastinterp/remasked_startup.h
-@@ -0,0 +1,526 @@
+@@ -0,0 +1,532 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +
@@ -2596,6 +2635,10 @@
 +        if (const auto instruction = HudButtons::VisibilityInstruction(pc, word); instruction != word) {
 +            return MatchesTitle() && HudButtons::VisibilityCodeMatches(guest) ? instruction : word;
 +        }
++        if (const auto instruction = HudButtons::InstrumentIconInstruction(pc, word); instruction != word) {
++            return MatchesTitle() && HudButtons::InstrumentIconCodeMatches(guest) ? instruction : word;
++        }
++
 +        if (const auto instruction = DialogueScale::Instruction(pc, word); instruction != word) {
 +            return MatchesTitle() && DialogueScale::CodeMatches(guest) ? instruction : word;
 +        }
@@ -2848,6 +2891,7 @@
 +                // Keep the native draw queues on their own 3DS screens.
 +                if (dual_draw_pass < 4) {
 +                    hud_buttons.Begin(guest, regs[4]);
++                    BeginTouchHud(regs[4]);
 +                    neutral_hud.Begin(guest, regs[4], false, true);
 +                }
 +                pause.BeginDual(guest, inventory, regs[4], dual_draw_pass >= 4);
@@ -2886,6 +2930,7 @@
 +                pause.EndDual(guest);
 +                if (dual_draw_pass < 4) {
 +                    neutral_hud.End(guest);
++                    touch_hud.End(guest);
 +                    hud_buttons.End(guest);
 +                }
 +                guest.Write(regs[6], regs[0]);

@@ -1,0 +1,506 @@
+--- a/src/video_core/custom_textures/custom_tex_manager.cpp
++++ b/src/video_core/custom_textures/custom_tex_manager.cpp
+@@ -4,6 +4,12 @@
+ 
+ #include <cstdio>
+ #include <cstdlib>
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++#include <algorithm>
++#include <dispatch/dispatch.h>
++#include <mach/mach.h>
++#include <os/proc.h>
++#endif
+ #include <json.hpp>
+ #include "common/file_util.h"
+ #include "mm3d/rom_region.h"
+@@ -28,7 +34,32 @@
+ MICROPROFILE_DEFINE(CustomTexManager_TickFrame, "CustomTexManager", "TickFrame",
+                     MP_RGB(54, 16, 32));
+ 
++#if !defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
+ constexpr std::size_t MAX_UPLOADS_PER_TICK = 8;
++#else
++using TVClock = std::chrono::steady_clock;
++std::atomic<TVClock::duration::rep> tv_warning_until{0}, tv_critical_until{0};
++void ObserveTVPressure() {
++    static const auto source = [] {
++        auto source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
++            DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
++            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
++        if (source) {
++            dispatch_set_context(source, source);
++            dispatch_source_set_event_handler_f(source, [](void* context) {
++                auto source = static_cast<dispatch_source_t>(context);
++                const auto event = dispatch_source_get_data(source);
++                auto& deadline = event & DISPATCH_MEMORYPRESSURE_CRITICAL ? tv_critical_until : tv_warning_until;
++                deadline.store((TVClock::now() + std::chrono::seconds(30)).time_since_epoch().count(),
++                               std::memory_order_relaxed);
++            });
++            dispatch_resume(source);
++        }
++        return source;
++    }();
++    (void)source;
++}
++#endif
+ 
+ std::string TextureLoadPath(u64 title_id) {
+     if (title_id == 0x0004000000125500ULL) {
+@@ -69,19 +100,30 @@
+ 
+ CustomTexManager::CustomTexManager(Core::System& system_)
+     : system{system_}, image_interface{*system.GetImageInterface()},
+-      async_custom_loading{Settings::values.async_custom_loading.GetValue()} {}
++      async_custom_loading{Settings::values.async_custom_loading.GetValue()} {
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    ObserveTVPressure();
++#endif
++}
+ 
+ CustomTexManager::~CustomTexManager() = default;
+ 
+ void CustomTexManager::TickFrame() {
+     MICROPROFILE_SCOPE(CustomTexManager_TickFrame);
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    ++tv_frame;
++    SampleTVMemory();
++    const auto uploads_per_frame = tv_budget.uploads_per_frame;
++#else
++    constexpr auto uploads_per_frame = MAX_UPLOADS_PER_TICK;
++#endif
+     if (!textures_loaded) {
+         return;
+     }
+     std::size_t num_uploads = 0;
+     for (auto it = async_uploads.begin(); it != async_uploads.end();) {
+-        if (num_uploads >= MAX_UPLOADS_PER_TICK) {
+-            return;
++        if (num_uploads >= uploads_per_frame) {
++            break;
+         }
+         switch (it->material->state) {
+         case DecodeState::Decoded:
+@@ -96,8 +138,83 @@
+             break;
+         }
+     }
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    if (tv_decoder_busy.load(std::memory_order_acquire)) return;
++    if (tv_frame % 8 == 0 || !tv_decodes.empty()) TrimTVDecodedTextures();
++    if (!tv_decodes.empty() && !tv_budget.pause_decoding) {
++        Material* material = tv_decodes.front();
++        tv_decodes.pop_front();
++        const bool flip = flip_png_files;
++        tv_decoder_busy.store(true, std::memory_order_relaxed);
++        workers->QueueWork([this, material, flip] {
++            material->LoadFromDisk(flip);
++            tv_decoder_busy.store(false, std::memory_order_release);
++        });
++    }
++#endif
+ }
+ 
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++void CustomTexManager::SampleTVMemory() {
++    const auto now = std::chrono::steady_clock::now();
++    if (now < tv_next_sample) return;
++    tv_next_sample = now + std::chrono::seconds(1);
++    task_vm_info_data_t info{};
++    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
++    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
++        return;
++    const u64 footprint = info.phys_footprint >> 20;
++    const u64 headroom = os_proc_available_memory() >> 20;
++    const auto stamp = now.time_since_epoch().count();
++    const u64 minimum = stamp < tv_critical_until.load(std::memory_order_relaxed) ? 1792
++                       : stamp < tv_warning_until.load(std::memory_order_relaxed) ? 1536 : 0;
++    tv_budget = MM3D::TextureBudgetForTV(std::max(footprint, minimum), headroom);
++    if (now < tv_next_log) return;
++    tv_next_log = now + std::chrono::seconds(10);
++    std::fprintf(stderr, "REMASKED_AZAHAR_TV_MEMORY footprint_mib=%llu headroom_mib=%llu decoded_mib=%llu decoded_budget_mib=%llu resident_budget_mib=%llu queued=%zu\n",
++                 static_cast<unsigned long long>(footprint), static_cast<unsigned long long>(headroom),
++                 static_cast<unsigned long long>(tv_decoded_bytes >> 20), static_cast<unsigned long long>(tv_budget.decoded_mib),
++                 static_cast<unsigned long long>(tv_budget.resident_mib), tv_decodes.size());
++}
++
++void CustomTexManager::TrimTVDecodedTextures() {
++    // One decoder owns the pixels while busy. Queued uploads pin their maps,
++    // and completed uploads already copied the pixels into renderer staging.
++    u64 bytes = 0;
++    for (const auto& texture : custom_textures) bytes += texture->data.capacity();
++    const u64 limit = tv_budget.decoded_mib << 20;
++    if (bytes > limit) {
++        std::unordered_set<const CustomTexture*> needed;
++        for (const auto& upload : async_uploads)
++            for (const auto* texture : upload.material->textures)
++                if (texture) needed.insert(texture);
++        std::vector<CustomTexture*> idle;
++        for (const auto& texture : custom_textures)
++            if (texture->IsLoaded() && !texture->remasked_hud_atlas &&
++                !needed.contains(texture.get())) {
++                idle.push_back(texture.get());
++            }
++        std::sort(idle.begin(), idle.end(), [](const auto* a, const auto* b) {
++            if (a->interface_texture != b->interface_texture) return !a->interface_texture;
++            return a->last_use_frame < b->last_use_frame;
++        });
++        std::unordered_set<const CustomTexture*> dropped;
++        for (auto* texture : idle) {
++            if (bytes <= limit) break;
++            bytes -= texture->data.capacity();
++            std::vector<u8>{}.swap(texture->data);
++            dropped.insert(texture);
++        }
++        for (const auto& [hash, material] : material_map) {
++            if (material->IsDecoded() && std::any_of(material->textures.begin(), material->textures.end(),
++                    [&](const auto* texture) { return dropped.contains(texture); }))
++                material->state = DecodeState::None;
++        }
++    }
++    tv_decoded_bytes = bytes;
++}
++#endif
++
+ void CustomTexManager::FindCustomTextures() {
+     if (textures_loaded) {
+         return;
+@@ -124,6 +241,15 @@
+         if (!ParseFilename(file, texture)) {
+             continue;
+         }
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++        texture->interface_texture = texture->path.find("/UI/") != std::string::npos ||
++            texture->path.find("/CUSTOM_HUD/") != std::string::npos ||
++            texture->path.find("/ReMaskedHUD/") != std::string::npos;
++        texture->remasked_hud_atlas = texture->path.find("/CUSTOM_HUD/") != std::string::npos &&
++            std::find(texture->hashes.begin(), texture->hashes.end(), 0x0d012e5ac6d2eb36ULL) !=
++                texture->hashes.end();
++        texture->limit_world_size = skip_mipmap && !texture->interface_texture;
++#endif
+         for (const u64 hash : texture->hashes) {
+             auto& material = material_map[hash];
+             if (!material) {
+@@ -220,6 +346,7 @@
+ 
+ void CustomTexManager::PreloadTextures(const std::atomic_bool& stop_run,
+                                        const VideoCore::DiskResourceLoadCallback& callback) {
++#if !defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
+     u64 size_sum = 0;
+     std::size_t preloaded = 0;
+     const u64 sys_mem = Common::GetMemInfo().total_physical_memory;
+@@ -250,6 +377,7 @@
+     });
+     workers->WaitForRequests();
+     async_custom_loading = false;
++#endif
+ }
+ 
+ void CustomTexManager::DumpTexture(const SurfaceParams& params, u32 level, std::span<u8> data,
+@@ -311,6 +439,22 @@
+ }
+ 
+ bool CustomTexManager::Decode(Material* material, std::function<bool()>&& upload) {
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    for (auto* texture : material->textures) {
++        if (texture) texture->last_use_frame = tv_frame;
++    }
++    const auto* color = material->Map(MapType::Color);
++    if (color && color->remasked_hud_atlas) {
++        // The HUD cross samples a replacement-only cell. Waiting in the async
++        // queue would briefly draw the stock cell when the HUD first appears.
++        if (material->IsUnloaded()) material->LoadFromDisk(flip_png_files);
++        return material->IsDecoded() && upload();
++    }
++    if (material->IsUnloaded()) {
++        material->state = DecodeState::Pending;
++        tv_decodes.push_back(material);
++    }
++#else
+     if (!async_custom_loading) {
+         material->LoadFromDisk(flip_png_files);
+         return upload();
+@@ -319,6 +463,7 @@
+         material->state = DecodeState::Pending;
+         workers->QueueWork([material, this] { material->LoadFromDisk(flip_png_files); });
+     }
++#endif
+     async_uploads.push_back({
+         .material = material,
+         .func = std::move(upload),
+--- a/src/video_core/custom_textures/custom_tex_manager.h
++++ b/src/video_core/custom_textures/custom_tex_manager.h
+@@ -5,6 +5,11 @@
+ #pragma once
+ 
+ #include <list>
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++#include <chrono>
++#include <deque>
++#include "mm3d/tv_texture_budget.h"
++#endif
+ #include <span>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -36,6 +41,9 @@
+ 
+     /// Processes queued texture uploads
+     void TickFrame();
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    const MM3D::TVTextureBudget& TVBudget() const { return tv_budget; }
++#endif
+ 
+     /// Searches the load directory assigned to program_id for any custom textures and loads them
+     void FindCustomTextures();
+@@ -87,6 +95,16 @@
+     std::unordered_map<std::string, std::vector<u64>> path_to_hash_map;
+     std::vector<std::unique_ptr<CustomTexture>> custom_textures;
+     std::list<AsyncUpload> async_uploads;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    void SampleTVMemory();
++    void TrimTVDecodedTextures();
++    std::deque<Material*> tv_decodes;
++    std::atomic_bool tv_decoder_busy{false};
++    MM3D::TVTextureBudget tv_budget = MM3D::TextureBudgetForTV(0, 2048);
++    std::chrono::steady_clock::time_point tv_next_sample{}, tv_next_log{};
++    u64 tv_frame = 0;
++    u64 tv_decoded_bytes = 0;
++#endif
+     std::unique_ptr<Common::ThreadWorker> workers;
+     bool textures_loaded{false};
+     bool async_custom_loading{true};
+--- a/src/video_core/custom_textures/material.cpp
++++ b/src/video_core/custom_textures/material.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
++#include <algorithm>
+ #include "common/file_util.h"
+ #include "common/logging/log.h"
+ #include "common/texture.h"
+@@ -11,6 +12,36 @@
+ namespace VideoCore {
+ 
+ namespace {
++
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++void LimitWorldTexture(std::vector<u8>& data, u32& width, u32& height) {
++    while (width > 2048 || height > 2048) {
++        const u32 w = std::max(1U, (width + 1) / 2), h = std::max(1U, (height + 1) / 2);
++        std::vector<u8> next(static_cast<size_t>(w) * h * 4);
++        for (u32 y = 0; y < h; ++y) {
++            for (u32 x = 0; x < w; ++x) {
++                unsigned alpha = 0;
++                std::array<unsigned, 3> colour{};
++                for (u32 j = 0; j < 2; ++j) {
++                    for (u32 i = 0; i < 2; ++i) {
++                        const size_t pixel = (static_cast<size_t>(std::min(y * 2 + j, height - 1)) * width +
++                                              std::min(x * 2 + i, width - 1)) * 4;
++                        const unsigned a = data[pixel + 3];
++                        alpha += a;
++                        for (unsigned c = 0; c < 3; ++c) colour[c] += data[pixel + c] * a;
++                    }
++                }
++                const size_t pixel = (static_cast<size_t>(y) * w + x) * 4;
++                for (unsigned c = 0; c < 3; ++c) next[pixel + c] = alpha ? (colour[c] + alpha / 2) / alpha : 0;
++                next[pixel + 3] = (alpha + 2) / 4;
++            }
++        }
++        data.swap(next);
++        width = w;
++        height = h;
++    }
++}
++#endif
+ 
+ CustomPixelFormat ToCustomPixelFormat(ddsktx_format format) {
+     switch (format) {
+@@ -88,6 +119,9 @@
+         Common::FlipRGBA8Texture(data, width, height);
+     }
+     format = CustomPixelFormat::RGBA8;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    if (limit_world_size) LimitWorldTexture(data, width, height);
++#endif
+ }
+ 
+ void CustomTexture::LoadDDS(std::span<const u8> input) {
+@@ -113,9 +147,23 @@
+         state = DecodeState::Failed;
+         return;
+     }
+-    width = textures[0]->width;
+-    height = textures[0]->height;
+-    format = textures[0]->format;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    if (std::any_of(textures.begin(), textures.end(), [](const auto* texture) {
++            return texture && !texture->IsLoaded();
++        })) {
++        state = DecodeState::Failed;
++        return;
++    }
++    // Rendered surfaces still refer to these dimensions after the pixels are evicted.
++    if (!metadata_ready) {
++#endif
++        width = textures[0]->width;
++        height = textures[0]->height;
++        format = textures[0]->format;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++        metadata_ready = true;
++    }
++#endif
+     for (const CustomTexture* texture : textures) {
+         if (!texture) {
+             continue;
+--- a/src/video_core/custom_textures/material.h
++++ b/src/video_core/custom_textures/material.h
+@@ -63,6 +63,12 @@
+     CustomFileFormat file_format;
+     std::vector<u8> data;
+     MapType type;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    u64 last_use_frame = 0;
++    bool interface_texture = false;
++    bool remasked_hud_atlas = false;
++    bool limit_world_size = false;
++#endif
+ };
+ 
+ struct Material {
+@@ -73,6 +79,9 @@
+     CustomPixelFormat format;
+     std::array<CustomTexture*, MAX_MAPS> textures;
+     std::atomic<DecodeState> state{};
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    bool metadata_ready = false;
++#endif
+ 
+     void LoadFromDisk(bool flip_png) noexcept;
+ 
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -3,6 +3,9 @@
+ // Refer to the LICENSE.txt file included.
+ 
+ #pragma once
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++#include <cstdio>
++#endif
+ 
+ #include <type_traits>
+ #include <boost/container/small_vector.hpp>
+@@ -104,6 +107,9 @@
+ void RasterizerCache<T>::TickFrame() {
+     custom_tex_manager.TickFrame();
+     RunGarbageCollector();
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    if (++tv_cache_frame % 8 == 0) TrimTVCustomSurfaces();
++#endif
+ 
+     const auto new_filter = Settings::values.texture_filter.GetValue();
+     if (filter != new_filter) [[unlikely]] {
+@@ -129,7 +135,49 @@
+     }
+ }
+ 
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
+ template <class T>
++void RasterizerCache<T>::TrimTVCustomSurfaces() {
++    const auto budget = custom_tex_manager.TVBudget();
++    const u64 limit = budget.resident_mib << 20;
++    struct Candidate { SurfaceId id; u64 last_use; u64 bytes; };
++    std::vector<Candidate> idle;
++    u64 resident = 0;
++    for (const auto& [id, last_use] : tv_custom_last_use) {
++        const auto& surface = slot_surfaces[id];
++        if (!surface.IsCustom()) continue;
++        const auto* material = surface.material;
++        const u64 pixels = u64(material->width) * material->height;
++        const u64 bytes = pixels * (material->Map(MapType::Normal) ? 8 : 4) * 4 / 3;
++        resident += bytes;
++        const auto* color = material->Map(MapType::Color);
++        if (tv_cache_frame - last_use >= budget.idle_frames &&
++            !(color && color->remasked_hud_atlas) &&
++            False(surface.flags & (SurfaceFlagBits::RenderTarget | SurfaceFlagBits::Tracked |
++                                   SurfaceFlagBits::ShadowSource)) &&
++            dirty_regions.find(surface.GetInterval()) == dirty_regions.end()) {
++            idle.push_back({id, last_use, bytes});
++        }
++    }
++    if (resident <= limit) return;
++    std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b) { return a.last_use < b.last_use; });
++    u64 released = 0;
++    for (const auto& entry : idle) {
++        if (resident <= limit) break;
++        // Vulkan's existing fence queue owns the image until the GPU is done.
++        UnregisterSurface(entry.id);
++        resident -= entry.bytes;
++        released += entry.bytes;
++    }
++    if (released >= (32ULL << 20)) {
++        std::fprintf(stderr, "REMASKED_AZAHAR_TV_TEXTURE_TRIM resident_mib=%llu retired_mib=%llu\n",
++                     static_cast<unsigned long long>(resident >> 20),
++                     static_cast<unsigned long long>(released >> 20));
++    }
++}
++#endif
++
++template <class T>
+ void RasterizerCache<T>::RunGarbageCollector() {
+     const u64 resource_free_tick = runtime.GetResourceFreeTick();
+     for (auto it = sentenced.begin(); it != sentenced.end();) {
+@@ -630,6 +678,10 @@
+     }
+ 
+     SurfaceId surface_id = GetSurface(params, ScaleMatch::Ignore, true, initial_flags);
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    if (auto last = tv_custom_last_use.find(surface_id); last != tv_custom_last_use.end())
++        last->second = tv_cache_frame;
++#endif
+     return surface_id ? surface_id : NULL_SURFACE_ID;
+ }
+ 
+@@ -1231,6 +1283,9 @@
+         // swap_and_insert can grow slot_surfaces, so the reference above may be dangling
+         Surface& custom_surface = slot_surfaces[surface_id];
+         custom_surface.UploadCustom(material, level);
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++        tv_custom_last_use[surface_id] = tv_cache_frame;
++#endif
+         if (custom_tex_manager.SkipMipmaps()) {
+             runtime.GenerateMipmaps(custom_surface);
+         }
+@@ -1381,6 +1436,9 @@
+     cached_pages -= flush_interval;
+     dirty_regions.clear();
+     page_table.clear();
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    tv_custom_last_use.clear();
++#endif
+ }
+ 
+ template <class T>
+@@ -1532,6 +1590,9 @@
+ 
+ template <class T>
+ void RasterizerCache<T>::UnregisterSurface(SurfaceId surface_id) {
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    tv_custom_last_use.erase(surface_id);
++#endif
+     Surface& surface = slot_surfaces[surface_id];
+     ASSERT_MSG(True(surface.flags & SurfaceFlagBits::Registered),
+                "Trying to unregister an already unregistered surface");
+--- a/src/video_core/rasterizer_cache/rasterizer_cache_base.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
+@@ -221,6 +221,11 @@
+     std::unordered_map<FramebufferParams, FramebufferId> framebuffers;
+     std::unordered_map<SamplerParams, SamplerId> samplers;
+     std::list<std::pair<SurfaceId, u64>> sentenced;
++#if defined(__ENVIRONMENT_TV_OS_VERSION_MIN_REQUIRED__)
++    void TrimTVCustomSurfaces();
++    std::unordered_map<SurfaceId, u64> tv_custom_last_use;
++    u64 tv_cache_frame = 0;
++#endif
+     Common::SlotVector<Surface> slot_surfaces;
+     Common::SlotVector<Sampler> slot_samplers;
+     Common::SlotVector<Framebuffer> slot_framebuffers;

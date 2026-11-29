@@ -609,7 +609,7 @@ class DekuiSettingsActivity : AppCompatActivity() {
             IntSetting.TEXTURE_FILTER.int = it
             save(IntSetting.TEXTURE_FILTER)
         }
-        nativeBool("Remember compiled shaders", BooleanSetting.DISK_SHADER_CACHE)
+        nativeBool(getString(R.string.use_disk_shader_cache), BooleanSetting.DISK_SHADER_CACHE)
         bool("Fix bloom", "fix_bloom", true)
         nativeBool("VSync", BooleanSetting.VSYNC)
         if (!interpolation) nativeBool("Hardware shaders", BooleanSetting.HW_SHADER)

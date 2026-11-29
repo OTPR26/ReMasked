@@ -7,7 +7,12 @@ class RetroVideo {
 public:
     bool start(const retro_hw_render_context_negotiation_interface_vulkan& negotiation);
     void stop();
-    bool present(MTKView* phone, MTKView* external, bool dual);
+    struct PresentTiming {
+        double vulkanWaitMs = 0;
+        double drawableWaitMs = 0;
+        double metalWaitMs = 0;
+    };
+    bool present(MTKView* phone, MTKView* external, bool dual, PresentTiming* timing = nullptr);
     static CGRect fit(CGRect frame, double width, double height);
     void setPictureAspect(float aspect) { pictureAspect = aspect; }
     float topPictureAspect() const { return pictureAspect; }

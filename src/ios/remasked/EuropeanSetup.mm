@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #import "EuropeanSetup.h"
+#include <TargetConditionals.h>
 
 #import <CommonCrypto/CommonDigest.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#include <algorithm>
 #include <cstring>
 #include <cstdlib>
 #include <functional>
+#include <iterator>
 #include <stdexcept>
 
 namespace {
@@ -51,13 +56,13 @@ NSDictionary* ReadLayouts(NSData* rom, NSDictionary* fingerprint, NSDictionary* 
     const uint64_t size = word(0x124) * 512;
     const auto* partition = read(base, size);
     Require(base >= 512 && size == [fingerprint[@"main_partition_bytes"] unsignedLongLongValue],
-            "This preview requires European Rev 1.");
+            "The cartridge did not match the supported Rev 1 dump.");
     Require(std::memcmp(read(base + 0x100, 4), "NCCH", 4) == 0 &&
-            (read(base + 0x18f, 1)[0] & 4), "Choose a decrypted European Rev 1 cartridge.");
+            (read(base + 0x18f, 1)[0] & 4), "Choose a decrypted Rev 1 cartridge.");
     Require(Number(read(base + 0x118, 8), 8) == std::strtoull([fingerprint[@"program_id"] UTF8String], nullptr, 16) &&
             Number(read(base + 0x20e, 2), 2) == [fingerprint[@"remaster_version"] unsignedIntValue] &&
             [Hash(partition, size) isEqual:fingerprint[@"main_partition_sha256"]],
-            "The cartridge did not match European Rev 1.");
+            "The cartridge did not match the supported Rev 1 dump.");
 
     const auto fsOffset = word(base + 0x1b0) * 512;
     const auto fsSize = word(base + 0x1b4) * 512;
@@ -206,8 +211,175 @@ void UpgradeHUD(NSURL* resources, NSURL* mods, NSURL* dataRoot) {
     Require([Hash(texture) isEqual:spec[@"texture_sha256"]], "HUD texture failed verification.");
     NSURL* textures = [dataRoot URLByAppendingPathComponent:@"Azahar/load/textures/0004000000125500/CUSTOM_HUD"];
     Write(texture, [textures URLByAppendingPathComponent:name]);
+#if TARGET_OS_TV
+    NSURL* config = [textures.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"pack.json"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:config.path]) {
+        Write([@"{\"options\":{\"skip_mipmap\":true,\"flip_png_files\":true,\"use_new_hash\":true},\"textures\":{}}"
+                  dataUsingEncoding:NSUTF8StringEncoding], config);
+    }
+#endif
 }
+CGImageRef DecodePNG(NSData* data) {
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
+    if (!source) return nullptr;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    CFRelease(source);
+    return image;
+}
+
+// Both managed atlases are straight RGBA8. Keep the original channel values,
+// including translucent pixels, while copying the shared 8x button cells.
+bool IsRgbaAtlas(CGImageRef image, size_t width, size_t height) {
+    return image && CGImageGetWidth(image) == width && CGImageGetHeight(image) == height &&
+           CGImageGetBitsPerComponent(image) == 8 && CGImageGetBitsPerPixel(image) == 32 &&
+           CGImageGetBytesPerRow(image) == width * 4 && CGImageGetBitmapInfo(image) == kCGImageAlphaLast;
+}
+
+// ImageIO can expose a PNG through a premultiplied or padded backing
+// buffer on device. Normalize that format before addressing atlas cells.
+NSData* RgbaPixels(CGImageRef image, size_t width, size_t height) {
+    if (!image || CGImageGetWidth(image) != width || CGImageGetHeight(image) != height)
+        return nil;
+    if (IsRgbaAtlas(image, width, height)) {
+        NSData* data = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image)));
+        if (data.length == width * height * 4) return data;
+    }
+    NSMutableData* data = [NSMutableData dataWithLength:width * height * 4];
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    constexpr auto bitmap = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                            kCGBitmapByteOrder32Big;
+    auto context = CGBitmapContextCreate(data.mutableBytes, width, height, 8, width * 4, space,
+                                         bitmap);
+    CGColorSpaceRelease(space);
+    if (!context) return nil;
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(context);
+    auto* pixels = static_cast<uint8_t*>(data.mutableBytes);
+    for (size_t i = 0; i < data.length; i += 4) {
+        const unsigned alpha = pixels[i + 3];
+        if (alpha && alpha < 255) {
+            for (size_t c = 0; c < 3; ++c)
+                pixels[i + c] = std::min(255u, (pixels[i + c] * 255u + alpha / 2) / alpha);
+        }
+    }
+    return data;
+}
+
+NSData* UpdateButtonCells(NSData* original, NSData* artwork, bool updateButtons) {
+    CGImageRef oldAtlas = DecodePNG(original);
+    CGImageRef newAtlas = DecodePNG(artwork);
+    NSData* result = nil;
+    const size_t oldScale = oldAtlas && CGImageGetWidth(oldAtlas) == 4096 ? 1 : 2;
+    NSData* oldPixels = RgbaPixels(oldAtlas, 4096 / oldScale, 2048 / oldScale);
+    NSData* newPixels = RgbaPixels(newAtlas, 4096, 2048);
+    constexpr size_t stride = 4096 * 4;
+    if (oldPixels && newPixels) {
+        const auto* oldBytes = static_cast<const uint8_t*>(oldPixels.bytes);
+        const auto* newBytes = static_cast<const uint8_t*>(newPixels.bytes);
+        struct Cell { size_t x, y, width, height; };
+        constexpr Cell cells[] = {
+            {193 * 8, 8, 26 * 8, 26 * 8},     // Idle cross
+            {40 * 8, 40 * 8, 26 * 8, 26 * 8}, // Cross with Tatl's red dot
+            {60, 0, 312, 312}, {380, 0, 312, 312}, {2176, 1152, 512, 256},
+        };
+        const size_t cellCount = updateButtons ? std::size(cells) : 2;
+        bool unchanged = oldScale == 1;
+        for (size_t i = 0; unchanged && i < cellCount; ++i) {
+            const auto& cell = cells[i];
+            for (size_t y = cell.y; unchanged && y < cell.y + cell.height; ++y) {
+                const size_t offset = y * stride + cell.x * 4;
+                unchanged = std::memcmp(oldBytes + offset, newBytes + offset, cell.width * 4) == 0;
+            }
+        }
+        if (unchanged) {
+            CGImageRelease(oldAtlas);
+            CGImageRelease(newAtlas);
+            return original;
+        }
+        NSMutableData* pixels = [NSMutableData dataWithLength:newPixels.length];
+        auto* dest = static_cast<uint8_t*>(pixels.mutableBytes);
+        if (oldScale == 1) {
+            std::memcpy(dest, oldBytes, oldPixels.length);
+        } else {
+            for (size_t y = 0; y < 2048; y++) {
+                for (size_t x = 0; x < 4096; x++) {
+                    std::memcpy(dest + y * stride + x * 4,
+                                oldBytes + (y / oldScale) * (stride / oldScale) + (x / oldScale) * 4, 4);
+                }
+            }
+        }
+        for (size_t i = 0; i < cellCount; i++) {
+            const auto& cell = cells[i];
+            for (size_t y = cell.y; y < cell.y + cell.height; y++) {
+                const size_t offset = y * stride + cell.x * 4;
+                std::memcpy(dest + offset, newBytes + offset, cell.width * 4);
+            }
+        }
+        auto provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+        auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        auto image = provider ? CGImageCreate(4096, 2048, 8, 32, stride, space,
+                                             kCGImageAlphaLast, provider, nullptr, false,
+                                             kCGRenderingIntentDefault) : nullptr;
+        CGColorSpaceRelease(space);
+        NSMutableData* png = [NSMutableData data];
+        auto output = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, CFSTR("public.png"), 1, nullptr);
+        if (image && output) {
+            CGImageDestinationAddImage(output, image, nullptr);
+            if (CGImageDestinationFinalize(output)) result = png;
+        }
+        if (output) CFRelease(output);
+        if (image) CGImageRelease(image);
+        if (provider) CGDataProviderRelease(provider);
+    }
+    if (oldAtlas) CGImageRelease(oldAtlas);
+    if (newAtlas) CGImageRelease(newAtlas);
+    return result;
+}
+
 } // namespace
+
+void RefreshInstalledHudButtons(NSURL* dataRoot, NSURL* resources) {
+    @autoreleasepool {
+        try {
+            NSURL* hud = [resources URLByAppendingPathComponent:@"hud"];
+            NSDictionary* spec = JSON(hud, @"upgrade.json");
+            NSString* name = spec[@"texture"];
+            Require(name.length && [name.lastPathComponent isEqual:name], "Invalid HUD texture name.");
+            NSURL* textures = [dataRoot URLByAppendingPathComponent:@"Azahar/load/textures/0004000000125500"];
+            NSURL* sharedAtlas = [textures URLByAppendingPathComponent:
+                [@"CUSTOM_HUD/" stringByAppendingString:name]];
+            NSData* existing = [NSData dataWithContentsOfURL:sharedAtlas];
+            NSArray<NSString*>* previousShared = @[
+                @"389ebce50dd85df917d899ca8d150de42c3f78dec213e2b1754218251431736b",
+                @"4c60d2cb70d0729a7b805e8a73cffb5a9d22720d8bd73dde9d5c9efecfbdeb7d",
+                @"1247bafff49f09367bf3d58fb322e555c124aa92542bae5a69bf24836a8cdfb1"
+            ];
+            const bool updateShared = existing && [previousShared containsObject:Hash(existing)];
+            NSArray<NSString*>* previousLocal = @[
+                @"83524d7c818fb364d54b05eafd3786b5ecbf0757abf42076a8851b2565bf1337",
+                @"679e6ec2b32bdd5f281c8aa8975ca3445f5fd880ac375622c878a24c15758f52",
+                @"ba5ccafcde3e1577aadf9759cd26b56c539c253d4061da002854a667fe8fb5ef"
+            ];
+            NSData* artwork = Read([hud URLByAppendingPathComponent:name]);
+            Require([Hash(artwork) isEqual:spec[@"texture_sha256"]], "HUD texture failed verification.");
+            if (updateShared) Write(artwork, sharedAtlas);
+            for (NSString* alias in @[@"A4890349AF9FFFB4", @"E2CEBCB19DA2608F"]) {
+                NSURL* target = [textures URLByAppendingPathComponent:
+                    [NSString stringWithFormat:@"ReMaskedHUD/tex1_512x256_%@_13_mip0.png", alias]];
+                NSData* installed = [NSData dataWithContentsOfURL:target];
+                if (!installed) continue;
+                // These aliases belong to the app's HUD, separate from user texture packs.
+                NSData* atlas = UpdateButtonCells(installed, artwork,
+                    [previousLocal containsObject:Hash(installed)]);
+                if (atlas && atlas != installed) Write(atlas, target);
+                else if (!atlas) NSLog(@"ReMasked HUD atlas could not be decoded: %@", alias);
+            }
+        } catch (const std::exception& failure) {
+            NSLog(@"ReMasked HUD refresh: %s", failure.what());
+        }
+    }
+}
 
 uint64_t CartridgeProgramID(NSURL* input) {
     NSFileHandle* stream = [NSFileHandle fileHandleForReadingFromURL:input error:nullptr];
@@ -224,10 +396,11 @@ uint64_t CartridgeProgramID(NSURL* input) {
         ? Number(bytes + 0x118, 8) : 0;
 }
 
-NSString* ImportEuropeanROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL* destination) {
+NSString* PrepareAppleROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL* destination,
+                          bool european) {
     NSFileManager* files = NSFileManager.defaultManager;
     NSURL* stage = [dataRoot URLByAppendingPathComponent:
-        [@".eur-setup-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        [@".rom-setup-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSURL* stagedROM = [stage URLByAppendingPathComponent:@"game.3ds"];
     NSURL* stagedMods = [stage URLByAppendingPathComponent:@"mods"];
     NSURL* mods = [dataRoot URLByAppendingPathComponent:@"Azahar/load/mods/0004000000125500"];
@@ -235,22 +408,27 @@ NSString* ImportEuropeanROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSU
     bool installedMods = false;
     const BOOL access = [input startAccessingSecurityScopedResource];
     try {
-        Require([files createDirectoryAtURL:stage withIntermediateDirectories:YES attributes:nil error:nullptr] &&
-                [files copyItemAtURL:input toURL:stagedROM error:nullptr], "Could not copy the selected cartridge.");
+        Require([files createDirectoryAtURL:stage withIntermediateDirectories:YES attributes:nil error:nullptr],
+                "Could not create a setup folder.");
+        if (destination)
+            Require([files copyItemAtURL:input toURL:stagedROM error:nullptr], "Could not copy the selected cartridge.");
         NSURL* resources = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"EuropeanSetup"];
         NSDictionary* manifest = JSON(resources, @"supported-rom.json");
-        NSDictionary* fingerprint = nil;
-        for (NSDictionary* entry in manifest[@"regional_candidates"])
-            if ([entry[@"region"] isEqual:@"EUR"]) fingerprint = entry;
-        Require(fingerprint != nil, "Missing European cartridge fingerprint.");
+        NSDictionary* fingerprint = manifest;
+        if (european) {
+            fingerprint = nil;
+            for (NSDictionary* entry in manifest[@"regional_candidates"])
+                if ([entry[@"region"] isEqual:@"EUR"]) fingerprint = entry;
+        }
+        Require(fingerprint != nil, "Missing cartridge fingerprint.");
         NSDictionary* recipe = JSON(resources, @"android-layout-recipe.json");
         NSDictionary* inputs = recipe[@"inputs"];
-        NSMutableDictionary* sources = [ReadLayouts(Read(stagedROM), fingerprint, inputs) mutableCopy];
+        NSMutableDictionary* sources = [ReadLayouts(Read(destination ? stagedROM : input), fingerprint, inputs) mutableCopy];
         for (NSString* key in inputs) {
             if ([key hasPrefix:@"restoration/"]) {
                 NSURL* patch = [inputRoot URLByAppendingPathComponent:key];
                 Require([files fileExistsAtPath:patch.path],
-                        "Add the verified Project Restoration inputs in Files → Majora ReMasked → restoration.");
+                        "Add the verified Project Restoration inputs to the app's restoration folder.");
                 sources[key] = Read(patch);
             }
             NSData* data = sources[key];
@@ -269,11 +447,15 @@ NSString* ImportEuropeanROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSU
                     [files moveItemAtURL:stagedMods toURL:mods error:nullptr], "Could not install the ReMasked HUD.");
             installedMods = true;
         } else {
-            for (NSDictionary* item in outputs)
-                Require([files fileExistsAtPath:[mods URLByAppendingPathComponent:item[@"output"]].path],
-                        "Existing HUD setup is incomplete.");
+            for (NSDictionary* item in outputs) {
+                NSString* relative = item[@"output"];
+                NSURL* target = [mods URLByAppendingPathComponent:relative];
+                if ([files fileExistsAtPath:target.path]) continue;
+                Write(Read([stagedMods URLByAppendingPathComponent:relative]), target);
+            }
         }
-        Require([files moveItemAtURL:stagedROM toURL:destination error:nullptr], "Could not install the verified cartridge.");
+        if (destination)
+            Require([files moveItemAtURL:stagedROM toURL:destination error:nullptr], "Could not install the verified cartridge.");
     } catch (const std::exception& failure) {
         if (installedMods) [files removeItemAtURL:mods error:nullptr];
         error = [NSString stringWithUTF8String:failure.what()];

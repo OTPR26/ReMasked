@@ -6,22 +6,13 @@ package org.citra.citra_emu.utils
 
 import androidx.annotation.Keep
 import androidx.lifecycle.ViewModelProvider
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
-import org.citra.citra_emu.activities.EmulationActivity
 import org.citra.citra_emu.viewmodel.EmulationViewModel
 
 @Keep
 object DiskShaderCacheProgress {
-    private lateinit var emulationViewModel: EmulationViewModel
-
-    private fun prepareViewModel() {
-        emulationViewModel =
-            ViewModelProvider(
-                NativeLibrary.sEmulationActivity.get() as EmulationActivity
-            )[EmulationViewModel::class.java]
-    }
-
     @JvmStatic
     fun loadProgress(stage: LoadCallbackStage, progress: Int, max: Int, obj: String) {
         val emulationActivity = NativeLibrary.sEmulationActivity.get()
@@ -31,22 +22,31 @@ object DiskShaderCacheProgress {
         }
 
         emulationActivity.runOnUiThread {
+            val model = ViewModelProvider(emulationActivity)[EmulationViewModel::class.java]
+            if (BuildConfig.DEKUI_PRESENTATION) {
+                when (stage) {
+                    LoadCallbackStage.Prepare -> model.setShowStartup(false)
+                    LoadCallbackStage.Decompile, LoadCallbackStage.Build -> model.setShowStartup(true)
+                    LoadCallbackStage.Complete -> emulationActivity.onEmulationStarted()
+                }
+                return@runOnUiThread
+            }
             when (stage) {
-                LoadCallbackStage.Prepare -> prepareViewModel()
-
-                LoadCallbackStage.Decompile -> emulationViewModel.updateProgress(
-                    emulationActivity.getString(R.string.preparing_shaders),
-                    progress,
-                    max
+                LoadCallbackStage.Prepare -> model.updateShaderProgress(null)
+                LoadCallbackStage.Decompile -> model.updateShaderProgress(
+                    EmulationViewModel.ShaderProgress(
+                        emulationActivity.getString(R.string.preparing_shaders), progress, max
+                    )
                 )
-
-                LoadCallbackStage.Build -> emulationViewModel.updateProgress(
-                    emulationActivity.getString(R.string.building_shaders, obj),
-                    progress,
-                    max
+                LoadCallbackStage.Build -> model.updateShaderProgress(
+                    EmulationViewModel.ShaderProgress(
+                        emulationActivity.getString(R.string.building_shaders, obj), progress, max
+                    )
                 )
-
-                LoadCallbackStage.Complete -> emulationActivity.onEmulationStarted()
+                LoadCallbackStage.Complete -> {
+                    model.updateShaderProgress(null)
+                    emulationActivity.onEmulationStarted()
+                }
             }
         }
     }

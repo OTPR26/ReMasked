@@ -3,6 +3,12 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$repo"
+platform="${REMASKED_APPLE_PLATFORM:-ios}"
+case "$platform" in
+    ios) system=iOS; sdk=iphoneos; variant=iOS; platform_args=(-DIOS=ON) ;;
+    tvos) system=tvOS; sdk=appletvos; variant=tvOS; platform_args=(-DIOS=ON -DCOCOA_LIBRARY=) ;;
+    *) printf '%s\n' "Unsupported Apple platform: $platform" >&2; exit 2 ;;
+esac
 temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 work="$(mktemp -d "${temp_root%/}/remasked-ios.XXXXXXXX")"
 
@@ -31,13 +37,20 @@ test "$(cat "$work/upstream/GIT-COMMIT")" = 396b4c3c947afd69fada5c4a1270da0d2717
     cd "$work/upstream"
     git apply --check "$repo/tools/mm3d/ios/azahar-ios.patch"
     git apply "$repo/tools/mm3d/ios/azahar-ios.patch"
+    if [[ "$platform" == tvos ]]; then
+        git apply --check "$repo/tools/mm3d/ios/azahar-tvos.patch"
+        git apply "$repo/tools/mm3d/ios/azahar-tvos.patch"
+        git apply --check "$repo/tools/mm3d/ios/azahar-tvos-memory.patch"
+        git apply "$repo/tools/mm3d/ios/azahar-tvos-memory.patch"
+    fi
 )
 ln -s "$repo/src/mm3d" "$work/upstream/src/mm3d"
 
 prefix_flags="-ffile-prefix-map=\"$work\"=. -ffile-prefix-map=\"$repo\"=. -ffile-prefix-map=\"$HOME\"=build-home"
 cmake -S "$work/upstream" -B "$work/core" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME="$system" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+    "${platform_args[@]}" \
     "-DCMAKE_C_FLAGS=-DIOS $prefix_flags" "-DCMAKE_CXX_FLAGS=-DIOS $prefix_flags" \
     "-DCMAKE_OBJC_FLAGS=$prefix_flags" "-DCMAKE_OBJCXX_FLAGS=$prefix_flags" \
     -DCITRA_USE_PRECOMPILED_HEADERS=OFF -DENABLE_LTO=OFF -DENABLE_BUILTIN_KEYBLOB=OFF \
@@ -50,6 +63,8 @@ cmake --build "$work/core" --target azahar_libretro --parallel "${REMASKED_IOS_J
 
 version="$(python3 tools/mm3d/release_version.py)"
 python3 tools/mm3d/ios/package_unsigned.py \
+    --platform "$platform" \
+    --libretro-include "$work/upstream/externals/libretro-common/libretro-common/include" \
     --core-library "$work/core/bin/Release/azahar_libretro.dylib" \
     --moltenvk "$work/MoltenVK/MoltenVK" \
-    --output "artifacts/Majora-ReMasked-$version-iOS-arm64-Unsigned.ipa"
+    --output "artifacts/Majora-ReMasked-$version-$variant-arm64-Unsigned.ipa"

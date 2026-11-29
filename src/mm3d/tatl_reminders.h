@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <utility>
 namespace MM3D::TatlReminders {
 using U32=std::uint32_t;
@@ -18,6 +19,20 @@ inline constexpr std::array<std::pair<U32,U32>,9> Guards{{
     {0x21f770,0x13540034},{0x21f7ac,0xe354002b},{0x21f838,0x010007df}
 }};
 template<class M> bool CodeMatches(M& m){for(auto [at,w]:Guards)if(m.Read(at)!=w)return false;return true;}
+// Use the same PlayHud state that Restoration uses to give Tatl priority
+// over the instrument. Unknown regional layouts keep their native behavior.
+template<class M> std::optional<bool> Calling(M& m) {
+    if (m.Read(0x7d213c) != 0xe59f0000 || m.Read(0x7d2144) != 0x6b7b8c ||
+        m.Read(0x7d5110) != 0xe5d3319d || m.Read(0x7d5114) != 0xe3530004)
+        return {};
+    const auto hud = m.Read(0x6b7b94);
+    if (!hud || *hud < 0x100000 || *hud > 0x3ffffe60 || (*hud & 3)) return {};
+    const auto word = m.Read(*hud + 0x19c);
+    if (!word) return {};
+    const U32 state = (*word >> 8) & 0xff;
+    if (state > 4) return {};
+    return state != 4;
+}
 template<class M> U32 Request(M& m,U32 context,U32 type) {
     if(!disabled||!Regular(type))return type;
     // Retire an already-visible regular prompt, but never clear a queued alarm.

@@ -379,6 +379,18 @@ public:
             if(process&&process->codeset&&MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id)&&MM3D::HudButtons::VisibilityCodeMatches(code))
                 return MM3D::HudButtons::VisibilityInstruction(vaddr,*instruction);
         }
+        if (instruction && MM3D::HudButtons::InstrumentIconInstruction(vaddr, *instruction) != *instruction) {
+            struct ReadMemory {
+                Memory::MemorySystem& memory;
+                std::optional<u32> Read(u32 at) { return memory.Read32OrNullopt(at); }
+            } code{memory};
+            const auto process = parent.system.Kernel().GetCurrentProcess();
+            if (process && process->codeset &&
+                MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id) &&
+                MM3D::HudButtons::InstrumentIconCodeMatches(code)) {
+                return MM3D::HudButtons::InstrumentIconInstruction(vaddr, *instruction);
+            }
+        }
         if(instruction&&vaddr==MM3D::SongList::NavPC&&*instruction==MM3D::SongList::NavWord) {
             struct ReadMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
             const auto process=parent.system.Kernel().GetCurrentProcess();

@@ -3,6 +3,7 @@
 #include "mm3d/hud_adjustments.h"
 #include "mm3d/native_inventory.h"
 #include "mm3d/touch_hud.h"
+#include "mm3d/tatl_hud.h"
 namespace MM3D::PlayerHud {
 using namespace NativeInventory;
 using namespace HudAdjustments;
@@ -37,6 +38,7 @@ struct Hook {
     // Tatl (Hud.chat_alart) belongs to the D-pad in Hud2. Keep the native
     // upper-left bounds so both layouts use the same anchor and vertical push.
     // Cache bounds, not a transform: slider changes apply in either draw order.
+    Bounds tatl_right_slot;
     std::array<Bounds,3> upper_bounds; // Dpad, Magic, Hearts
     template<class M> bool Measure(M& m,U32 node,Bounds& bounds,bool visibleOnly=false) {
         std::vector<Write> unused;std::vector<U32> nodes;
@@ -104,8 +106,8 @@ struct Hook {
         for(auto w:writes)m.Write(w.address,w.after);
         frames.back().insert(frames.back().end(),writes.begin(),writes.end());
     }
-    template<class M> void PlaceTouchHud(M& m,const std::vector<U32>& nodes,bool actions,bool hud2) {
-        const auto state=TouchHud::Snapshot();if(!state.enabled)return;
+    template<class M> void PlaceTouchHud(M& m,const std::vector<U32>& nodes,bool actions,bool hud2,const TouchHud::State& state) {
+        if(!state.enabled)return;
         constexpr const char* icons[]{"a_action_button","b_action_button","icon_item_x_g","icon_item_y_g",
             "icon_item_1_g","icon_item_2_g","icon_u_container","icon_d_container","icon_l_container","icon_r_container"};
         constexpr const char* artwork[]{"a_action_text","a_action_icon","icon_x_btn","icon_y_btn",
@@ -321,7 +323,9 @@ struct Hook {
             for(auto w:fades)m.Write(w.address,w.after);
             frames.back().insert(frames.back().end(),fades.begin(),fades.end());
         }
-        PlaceTouchHud(m,nodes,hud,hud2);
+        const auto touch = TouchHud::Snapshot();
+        TatlHud::PlaceCue(m,*this,tatl_right_slot,nodes,hud,hud2,touch);
+        PlaceTouchHud(m,nodes,hud,hud2,touch);
     }
     template<class M> void End(M& m){if(frames.empty())return;
         for(auto i=frames.back().rbegin();i!=frames.back().rend();++i)m.Write(i->address,i->before);

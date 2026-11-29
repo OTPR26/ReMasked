@@ -1,5 +1,7 @@
 name: Majora ReMasked Android
 on:
+  push:
+    branches: [release-0.4.7]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -17,7 +19,7 @@ permissions:
   contents: read
 jobs:
   android:
-    if: inputs.package_existing_run == ''
+    if: github.event_name == 'push' || inputs.package_existing_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -202,7 +204,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    if: inputs.package_existing_run != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.package_existing_run != ''
     permissions:
       contents: read
       actions: read

@@ -9,5 +9,6 @@
                            input:(std::function<std::optional<Oot3dNativeGame::Menu::Input>()>)input
                           inGame:(BOOL)inGame
                            close:(void (^)(void))close;
+- (void)setControllerCloseBinding:(std::function<bool()>)binding initiallyHeld:(BOOL)held;
 - (void)refreshSettings;
 @end

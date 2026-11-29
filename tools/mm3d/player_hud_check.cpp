@@ -133,6 +133,96 @@ void TatlAnchorChecks() {
     H::Apply({});hook.Begin(m,hud2);hook.End(m);hook.Begin(m,hud);hook.End(m);
     assert(m.words==original);
 }
+void TatlCueChecks() {
+    namespace T = MM3D::TouchHud;
+    Memory m;
+    P::Hook hook;
+    const auto word = [](float x) { return std::bit_cast<U32>(x); };
+    const auto quad = [&](const char* name, float x, float y, float w, float h) {
+        const U32 n = m.Widget(name, x, y), geo = m.Alloc(0x80);
+        m.words[n+0x28] = geo;
+        m.words[n+0x134] = word(1.f);
+        m.words[geo+4] = 6;
+        m.words[geo+0x20] = word(w);
+        m.words[geo+0x24] = word(h);
+        return n;
+    };
+    const U32 hud = m.Layout("Hud"), hud2 = m.Layout("Hud2");
+    const U32 pad = m.Widget("hud_dpad"), right = m.Widget("icon_r_container",58,73);
+    m.words[right+0x134] = word(1.f);
+    const U32 instrument = m.Widget("icon_r");
+    m.words[instrument+0x134] = word(1.f);
+    const U32 artwork = quad("item_icon_pane", 50, 65, 16, 16);
+    const U32 counter = quad("rank_ten_pane", 31, 80, 10, 12);
+    m.words[counter+0xd4] &= ~1u;
+    const U32 cross = quad("always_dpad_outline", 24, 60, 26, 26);
+    const U32 fairy = quad("icon_chat00", 30, 38, 16, 16);
+    const U32 text = quad("hud_chat_text", 40, 40, 72, 16);
+    const U32 chat = m.Widget("chat_alart");
+    const U32 cross_geo = *m.Read(cross+0x28), text_geo = *m.Read(text+0x28);
+    m.Children(hud2+8, {pad,cross});
+    m.Children(pad, {right});
+    m.Children(right, {instrument});
+    m.Children(instrument, {artwork,counter});
+    m.Children(hud+8, {chat});
+    m.Children(chat, {fairy,text});
+    m.words[cross_geo+0x28] = word(40.f/512);
+    m.words[cross_geo+0x2c] = word(40.f/256);
+    m.words[cross_geo+0x30] = word(26.f/512);
+    m.words[cross_geo+0x34] = word(26.f/256);
+    m.words[0x7d213c] = 0xe59f0000;
+    m.words[0x7d2144] = 0x6b7b8c;
+    m.words[0x7d5110] = 0xe5d3319d;
+    m.words[0x7d5114] = 0xe3530004;
+    m.words[0x6b7b94] = hud;
+
+    for (U32 state : {4u,0u,1u,2u,4u,99u}) {
+        const bool calling = state < 4;
+        m.words[hud+0x19c] = 0xab000000 | state<<8;
+        const auto before = m.words;
+        hook.Begin(m,hud2);
+        assert(*m.Read(cross_geo+0x28) == word((state == 4 ? 193.f : 40.f)/512));
+        assert(bool(*m.Read(right+0xd4) & 1) == !calling);
+        P::Bounds slot;
+        assert(hook.Measure(m, right, slot));
+        assert(slot.left == 31 && slot.right == 66 && slot.top == 65 && slot.bottom == 92);
+        assert(hook.tatl_right_slot.left == 58 && hook.tatl_right_slot.right == 58);
+        assert(hook.tatl_right_slot.top == 73 && hook.tatl_right_slot.bottom == 73);
+        P::Bounds visible;
+        assert(hook.Measure(m, right, visible, true) == !calling);
+        hook.End(m);
+        hook.Begin(m,hud);
+        assert(*m.Read(fairy+0xec) == word(calling ? 50.f : 30.f));
+        assert(*m.Read(text+0xe0) == word(calling ? 0.f : 1.f));
+        hook.End(m);
+        assert(m.words == before);
+    }
+    // Hud may draw the fairy before the first calling frame submits Hud2.
+    m.words[hud+0x19c] = 4u<<8;
+    hook.Begin(m,hud2);
+    hook.End(m);
+    m.words[hud+0x19c] = 1u<<8;
+    hook.Begin(m,hud);
+    assert(*m.Read(fairy+0xec) == word(50.f));
+    assert(*m.Read(fairy+0xfc) == word(65.f));
+    hook.End(m);
+
+    T::State touch{};
+    touch.enabled = true;
+    touch.anchors[9] = {145,160,32};
+    T::Publish(touch);
+    m.words[hud+0x19c] = 1u<<8;
+    const auto before = m.words;
+    hook.Begin(m,hud);
+    assert(*m.Read(fairy+0xec) == word(137.f));
+    assert(*m.Read(fairy+0xfc) == word(152.f));
+    assert(*m.Read(text_geo+0x28) == word(58.f/512));
+    assert(*m.Read(text_geo+0x2c) == word(51.f/256));
+    assert(*m.Read(text_geo+0x20) == word(32.f*.13f));
+    hook.End(m);
+    assert(m.words == before);
+    T::Publish({});
+}
 void PlayerHudChecks() {
     Memory m; P::Hook hook;
     const auto hud=m.Layout("Hud2"),all=m.Widget("all");m.Children(hud+8,{all});
@@ -442,4 +532,4 @@ void CarrotChecks() {
     }
     P::ApplyCarrots({});H::Apply({});hook.Begin(m,hud);assert(m.words==original);hook.End(m);
 }
-int main(){BannerChecks();OpacityChecks();MagicHeightChecks();TimerAnchorChecks();TatlAnchorChecks();CarrotChecks();IndividualButtonChecks();HideMinimapChecks();HeartSpacingChecks();PlayerHudChecks();PlayerMagicShadowChecks();PlayerMinimapChecks();SmallGameplayMapChecks();std::cout<<"Player HUD checks passed\n";}
+int main(){BannerChecks();OpacityChecks();MagicHeightChecks();TimerAnchorChecks();TatlAnchorChecks();TatlCueChecks();CarrotChecks();IndividualButtonChecks();HideMinimapChecks();HeartSpacingChecks();PlayerHudChecks();PlayerMagicShadowChecks();PlayerMinimapChecks();SmallGameplayMapChecks();std::cout<<"Player HUD checks passed\n";}

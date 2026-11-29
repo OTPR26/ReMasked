@@ -1,0 +1,73 @@
+--- a/src/video_core/custom_textures/custom_tex_manager.cpp
++++ b/src/video_core/custom_textures/custom_tex_manager.cpp
+@@ -2,6 +2,8 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
++#include <cstdio>
++#include <cstdlib>
+ #include <json.hpp>
+ #include "common/file_util.h"
+ #include "mm3d/rom_region.h"
+@@ -28,6 +30,16 @@
+ 
+ constexpr std::size_t MAX_UPLOADS_PER_TICK = 8;
+ 
++std::string TextureLoadPath(u64 title_id) {
++    if (title_id == 0x0004000000125500ULL) {
++        const char* bundled = std::getenv("REMASKED_TV_TEXTURE_ROOT");
++        if (bundled && *bundled) {
++            return std::string(bundled) + '/';
++        }
++    }
++    return fmt::format("{}textures/{:016X}/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
++}
++
+ using namespace Common::Literals;
+ 
+ bool IsPow2(u32 value) {
+@@ -315,8 +327,7 @@
+ }
+ 
+ bool CustomTexManager::ReadConfig(u64 title_id, bool options_only) {
+-    const std::string load_path =
+-        fmt::format("{}textures/{:016X}/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
++    const std::string load_path = TextureLoadPath(title_id);
+     if (!FileUtil::Exists(load_path)) {
+         FileUtil::CreateFullPath(load_path);
+     }
+@@ -374,8 +385,7 @@
+ }
+ 
+ std::vector<FileUtil::FSTEntry> CustomTexManager::GetTextures(u64 title_id) {
+-    const std::string load_path =
+-        fmt::format("{}textures/{:016X}/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
++    const std::string load_path = TextureLoadPath(title_id);
+     if (!FileUtil::Exists(load_path)) {
+         FileUtil::CreateFullPath(load_path);
+     }
+@@ -383,7 +393,21 @@
+-    FileUtil::FSTEntry texture_dir;
+     std::vector<FileUtil::FSTEntry> textures;
+-    FileUtil::ScanDirectoryTree(load_path, texture_dir, 64);
+-    FileUtil::GetAllFilesFromNestedEntries(texture_dir, textures);
++    const auto scan = [&](const std::string& path) {
++        FileUtil::FSTEntry directory;
++        FileUtil::ScanDirectoryTree(path, directory, 64);
++        FileUtil::GetAllFilesFromNestedEntries(directory, textures);
++    };
++    if (std::getenv("REMASKED_TV_TEXTURE_ROOT")) {
++        const auto hud_path = fmt::format("{}textures/{:016X}/CUSTOM_HUD/",
++                                          GetUserPath(FileUtil::UserPath::LoadDir), title_id);
++        if (FileUtil::Exists(hud_path)) {
++            // Materials keep their first texture. Give the app HUD priority over the pack.
++            scan(hud_path);
++        }
++        scan(load_path);
++        std::fprintf(stderr, "REMASKED_TV_TEXTURE_INDEX files=%zu\n", textures.size());
++    } else {
++        scan(load_path);
++    }
+     return textures;
+ }
+ 

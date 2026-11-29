@@ -537,7 +537,11 @@ struct Values {
     SwitchableSetting<bool> async_shader_compilation{false, Keys::async_shader_compilation};
     SwitchableSetting<bool> async_presentation{true, Keys::async_presentation};
     SwitchableSetting<bool> use_hw_shader{true, Keys::use_hw_shader};
+#ifdef ANDROID
+    SwitchableSetting<bool> use_disk_shader_cache{false, Keys::use_disk_shader_cache};
+#else
     SwitchableSetting<bool> use_disk_shader_cache{true, Keys::use_disk_shader_cache};
+#endif
     SwitchableSetting<bool> use_skip_duplicate_frames{true, Keys::use_skip_duplicate_frames};
     SwitchableSetting<bool> shaders_accurate_mul{true, Keys::shaders_accurate_mul};
 #ifdef ANDROID // TODO: Fuck this -OS
