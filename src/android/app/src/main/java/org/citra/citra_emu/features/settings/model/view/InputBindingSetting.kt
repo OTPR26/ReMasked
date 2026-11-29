@@ -647,10 +647,33 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
         /** Default physical button positions. Installed once on first launch. */
         fun applyDekuiDefaultBindings() {
             val buttons = xboxFaceButtonMappings + dpadButtonMappings + dekuiShoulderButtons + listOf(
-                DefaultButtonMapping(Settings.KEY_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, NativeLibrary.ButtonType.BUTTON_START),
-                DefaultButtonMapping(Settings.KEY_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START, NativeLibrary.ButtonType.BUTTON_SELECT)
+                DefaultButtonMapping(Settings.KEY_BUTTON_START, KeyEvent.KEYCODE_BUTTON_START, NativeLibrary.ButtonType.BUTTON_START),
+                DefaultButtonMapping(Settings.KEY_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_SELECT, NativeLibrary.ButtonType.BUTTON_SELECT)
             )
             applyBindings(buttons, stickAxisMappings + dpadAxisMappings + dekuiShoulderAxes)
+        }
+
+        /** Repair the unmodified reversed pair from the original ReMasked controller defaults. */
+        fun migrateDekuiMenuBindings() {
+            val preferences = PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
+            val start = getInputButtonKey(KeyEvent.KEYCODE_BUTTON_START)
+            val select = getInputButtonKey(KeyEvent.KEYCODE_BUTTON_SELECT)
+            val bindings = preferences.all
+            fun isOnly(key: String, button: Int): Boolean =
+                bindings[key] == button || bindings[key] == setOf(button.toString())
+            if (!isOnly(start, NativeLibrary.ButtonType.BUTTON_SELECT) ||
+                !isOnly(select, NativeLibrary.ButtonType.BUTTON_START)) return
+
+            val startReverse = "${INPUT_MAPPING_PREFIX}_ReverseMapping_${Settings.KEY_BUTTON_START}"
+            val selectReverse = "${INPUT_MAPPING_PREFIX}_ReverseMapping_${Settings.KEY_BUTTON_SELECT}"
+            if (bindings[startReverse] != select || bindings[selectReverse] != start) return
+
+            val editor = preferences.edit()
+            applyDefaultButtonMapping(editor, DefaultButtonMapping(
+                Settings.KEY_BUTTON_START, KeyEvent.KEYCODE_BUTTON_START, NativeLibrary.ButtonType.BUTTON_START))
+            applyDefaultButtonMapping(editor, DefaultButtonMapping(
+                Settings.KEY_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_SELECT, NativeLibrary.ButtonType.BUTTON_SELECT))
+            editor.apply()
         }
 
         /** Shared controller profile translated to Android key and axis IDs. */
@@ -677,8 +700,8 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
             }
             check(editor.commit()) { "Cannot clear previous game bindings" }
             val buttons = xboxFaceButtonMappings + dpadButtonMappings + dekuiShoulderButtons + listOf(
-                DefaultButtonMapping(Settings.KEY_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, NativeLibrary.ButtonType.BUTTON_START),
-                DefaultButtonMapping(Settings.KEY_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START, NativeLibrary.ButtonType.BUTTON_SELECT),
+                DefaultButtonMapping(Settings.KEY_BUTTON_START, KeyEvent.KEYCODE_BUTTON_START, NativeLibrary.ButtonType.BUTTON_START),
+                DefaultButtonMapping(Settings.KEY_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_SELECT, NativeLibrary.ButtonType.BUTTON_SELECT),
                 DefaultButtonMapping(Settings.KEY_BUTTON_HOME, KeyEvent.KEYCODE_BUTTON_MODE, NativeLibrary.ButtonType.BUTTON_HOME)
             )
             applyBindings(buttons, stickAxisMappings + dpadAxisMappings + dekuiShoulderAxes)

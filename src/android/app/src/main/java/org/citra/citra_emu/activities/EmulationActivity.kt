@@ -148,6 +148,8 @@ class EmulationActivity : AppCompatActivity() {
             return
         }
 
+        if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION)
+            InputBindingSetting.migrateDekuiMenuBindings()
         settingsViewModel.settings.loadSettings()
 
         screenAdjustmentUtil = ScreenAdjustmentUtil(this, windowManager, settingsViewModel.settings)
@@ -459,6 +461,45 @@ class EmulationActivity : AppCompatActivity() {
     private var dekuiRightStickDown = false
     private var dekuiMenuChord = false
     private var dekuiPictographDown = false
+    private val dekuiStartPresses = mutableMapOf<Pair<Int, String>, Int>()
+
+    override fun onPause() {
+        if (NativeLibrary.isRunning()) {
+            for (guestKey in dekuiStartPresses.values)
+                NativeLibrary.onGamePadEvent(NativeLibrary.TOUCHSCREEN_DEVICE, guestKey, NativeLibrary.ButtonState.RELEASED)
+        }
+        dekuiStartPresses.clear()
+        super.onPause()
+    }
+
+    private fun handleReMaskedMenuButton(event: KeyEvent): Boolean {
+        val press = event.deviceId to InputBindingSetting.getInputButtonKey(event)
+        val device = event.device?.descriptor ?: NativeLibrary.TOUCHSCREEN_DEVICE
+        if (event.action == KeyEvent.ACTION_UP) {
+            val guestKey = dekuiStartPresses.remove(press)
+            if (guestKey != null) {
+                NativeLibrary.onGamePadEvent(device, guestKey, NativeLibrary.ButtonState.RELEASED)
+                return true
+            }
+        }
+        val buttons = InputBindingSetting.getButtonSet(event)
+        if (NativeLibrary.ButtonType.BUTTON_SELECT in buttons) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (NativeLibrary.isDekuiSettingsOpen()) NativeLibrary.closeDekuiSettings()
+                else openReMaskedSettings()
+            }
+            return true
+        }
+        if (NativeLibrary.isDekuiSettingsOpen() || NativeLibrary.ButtonType.BUTTON_START !in buttons)
+            return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val guestKey = NativeLibrary.getReMaskedTouchStartKey()
+            dekuiStartPresses[press] = guestKey
+            NativeLibrary.onGamePadEvent(device, guestKey, NativeLibrary.ButtonState.PRESSED)
+        }
+        return true
+    }
+
 
     // Gets button presses
     @Suppress("DEPRECATION")
@@ -495,6 +536,8 @@ class EmulationActivity : AppCompatActivity() {
         if (emulationFragment.isDrawerOpen()) {
             return super.dispatchKeyEvent(event)
         }
+        if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION && handleReMaskedMenuButton(event))
+            return true
         if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION && event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (NativeLibrary.isDekuiSettingsOpen()) NativeLibrary.closeDekuiSettings() else openReMaskedSettings()

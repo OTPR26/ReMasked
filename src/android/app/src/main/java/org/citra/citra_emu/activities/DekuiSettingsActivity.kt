@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.preference.PreferenceManager
+import org.citra.citra_emu.features.settings.model.view.InputBindingSetting
 import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
@@ -797,6 +798,12 @@ class DekuiSettingsActivity : AppCompatActivity() {
             DekuiAndroidMenu.onKey(event);if(DekuiAndroidMenu.capture<0) { captureRelease=true;render() };return true
         }
         if(captureRelease && event.action==KeyEvent.ACTION_UP) { captureRelease=false;return true }
+        if (inGame && NativeLibrary.ButtonType.BUTTON_SELECT in
+            InputBindingSetting.getButtonSet(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                onBackPressedDispatcher.onBackPressed()
+            return true
+        }
         when(DekuiMenuInput.action(event)) {
             DekuiMenuInput.Action.Back -> {
                 if(event.action==KeyEvent.ACTION_UP) onBackPressedDispatcher.onBackPressed()
