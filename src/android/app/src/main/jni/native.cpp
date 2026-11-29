@@ -713,9 +713,9 @@ void Java_org_citra_citra_1emu_NativeLibrary_setReMaskedCastMode(
     EmuWindow_Android::SetReMaskedCastMode(mode);
     if (window) {
         window->OnTouchEvent(0, 0, false);
-        window->RefreshReMaskedCastLayout();
+        window->RefreshReMaskedLayout();
     }
-    if (secondary_window) secondary_window->RefreshReMaskedCastLayout();
+    if (secondary_window) secondary_window->RefreshReMaskedLayout();
 #endif
 }
 
@@ -1331,7 +1331,13 @@ void Java_org_citra_citra_1emu_NativeLibrary_reloadSettings([[maybe_unused]] JNI
         if (previous_aspect != Settings::values.aspect_ratio.GetValue() ||
             previous_bottom_stretch != Settings::values.screen_bottom_stretch.GetValue()) {
             std::scoped_lock lock(surface_mutex);
+#ifdef ENABLE_MM3D_PRESENTATION
+            // Each screen needs its own surface dimensions and orientation.
+            if (window) window->RefreshReMaskedLayout();
+            if (secondary_window) secondary_window->RefreshReMaskedLayout();
+#else
             system.GPU().Renderer().UpdateCurrentFramebufferLayout(AndroidUtils::IsPortraitMode());
+#endif
         }
     }
 

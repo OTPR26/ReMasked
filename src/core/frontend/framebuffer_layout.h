@@ -145,6 +145,7 @@ FramebufferLayout SeparateWindowsLayout(u32 width, u32 height, bool is_secondary
  * @param height Window framebuffer height in pixels
  */
 FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height);
+FramebufferLayout AndroidBottomScreenLayout(u32 width, u32 height, bool upright);
 
 /**
  * Factory method for constructing a custom FramebufferLayout

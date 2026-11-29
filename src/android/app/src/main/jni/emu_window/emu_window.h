@@ -23,7 +23,9 @@ public:
 #ifdef ENABLE_MM3D_PRESENTATION
     static int ReMaskedCastMode();
     static void SetReMaskedCastMode(int mode);
-    void RefreshReMaskedCastLayout() { OnFramebufferSizeChanged(); }
+    void RefreshReMaskedLayout() {
+        if (window_width > 0 && window_height > 0) OnFramebufferSizeChanged();
+    }
 #endif
 
     /// Handles touch event that occur.(Touched or released)

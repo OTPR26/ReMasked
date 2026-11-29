@@ -43,8 +43,8 @@ struct Hook {
             Byte(m,game+0x13d)==4&&m.Read(ctx+8)==source&&m.Read(ctx+12)==target&&
             m.Read(0x656b04)==source&&Page(m,target)==last;
     }
-    template<class M> void Tick(M& m,U32 ctx) {
-        if(!NativeInventory::enabled.load()||!GearMenu::enabled.load()||!Pointer(ctx,20)) {*this={};return;}
+    template<class M> void Tick(M& m,U32 ctx,bool remember_page=true) {
+        if(!remember_page||!NativeInventory::enabled.load()||!GearMenu::enabled.load()||!Pointer(ctx,20)) {*this={};return;}
         auto ui=m.Read(ctx+4);auto g=ui&&Pointer(*ui,0x170)?m.Read(*ui+0x16c):std::nullopt;
         if(!g||!Pointer(*g,0x11030)||Byte(m,*g+0x13d)!=4){*this={};return;}
         if(owner!=ctx||game!=*g){*this={};owner=ctx;game=*g;}

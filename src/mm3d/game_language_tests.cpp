@@ -97,5 +97,17 @@ int main() {
     const auto previous = startup.current;
     Check(!SaveGameLanguage(startup, 1) && startup.current == previous,
           "startup failure did not retain the saved language");
+    Check(GameLanguageOptions().size() == 3 && !SupportedLanguage(4),
+          "USA picker must omit Italian");
+    MM3D::RomRegion::SetEuropeanPreview(true);
+    Check(GameLanguageOptions().size() == 5, "EUR picker must have five languages");
+    Config european;
+    for (int language : {3, 4}) {
+        set_game_language = language;
+        ApplyPendingGameLanguage(european);
+        european.Restart();
+        InitializeGameLanguage(european);
+        Check(game_language == language, "German and Italian must persist in EUR mode");
+    }
     std::puts("Game language persistence and failure recovery checks passed.");
 }

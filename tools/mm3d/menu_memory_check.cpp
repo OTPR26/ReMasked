@@ -59,6 +59,16 @@ int main(int argc,char** argv) {
     }
     // First open is native. Explicit map/notebook/Soaring and unrelated sources
     // are never redirected by the remembered inventory page.
+    {
+        auto m=Fixture();Recall h;m.Write(C+8,Q);h.Tick(m,C);
+        assert(h.last==GearVtable);
+        for(auto page:{I,K}) {
+            GameplayRequest(m,page);
+            const auto before=m.words;
+            h.Tick(m,C,false);
+            assert(m.words==before&&m.Read(C+12)==page&&!h.target&&!h.last);
+        }
+    }
     for(unsigned n=0;n<8;++n) {
         auto m=Fixture();Recall h;m.Write(C+8,Q);m.Write(G+0x34,0);h.Tick(m,C);
         GameplayRequest(m);

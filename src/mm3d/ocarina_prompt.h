@@ -54,10 +54,10 @@ struct Hook {
         }
         return icon&&text&&buttons==2;
     }
-    template<class M> void Pass(M& m,U32 manager,U32 screen) {
+    template<class M> void Pass(M& m,U32 manager,U32 screen,bool keep_native_lower=false) {
         pass=screen;if(screen!=5)return;
         const U32 previous=panel;panel=0;status=0;
-        if(!enabled||!Pointer(manager,0x20))return;
+        if(keep_native_lower||!enabled||!Pointer(manager,0x20))return;
         auto bottom=m.Read(manager+28),top=m.Read(manager+20);
         NativeInventory::Hook helper;NativeInventory::Hook::Buckets from,to;
         if(!bottom||!top||*bottom==*top||!helper.ReadQueue(m,*bottom,from)||!helper.ReadQueue(m,*top,to))return;

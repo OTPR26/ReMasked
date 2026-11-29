@@ -1045,8 +1045,7 @@ public:
             MM3D::ClassicSaving::ObserveMessage(r[1]);
             bool single_screen = true;
 #ifdef ANDROID
-            single_screen = !MM3D::AndroidCast::native_dual_screen.load() &&
-                MM3D::AndroidCast::mode.load() != MM3D::AndroidCast::TopScreen;
+            single_screen = !MM3D::AndroidCast::UsesNativeLowerScreen();
 #endif
             MM3D::SingleScreenText::Apply(guest,r[0],r[1],single_screen);
             if(MM3D::Prices::CodeMatches(guest))MM3D::Prices::Message(guest,r[0],r[1],MM3D::Prices::multiplier.load());
@@ -1097,7 +1096,14 @@ public:
             case 0:
                 menu_sound_context=r[0];
                 menu_backdrop.Tick(guest);
-                if(MM3D::MenuMemory::CodeMatches(guest))menu_memory.Tick(guest,r[0]);
+                if(MM3D::MenuMemory::CodeMatches(guest)) {
+#ifdef ANDROID
+                    const bool remember_page = !MM3D::AndroidCast::native_dual_screen.load();
+#else
+                    constexpr bool remember_page = true;
+#endif
+                    menu_memory.Tick(guest,r[0],remember_page);
+                }
                 menu_page_switch.Tick(guest,r[0],menu_backdrop.HasRetainedCapture()&&menu_backdrop.Active(guest));r[4]=r[0];break;
             case 1:
                 r[14]=MM3D::MenuPageSwitch::PCs[1]+4;
@@ -1168,20 +1174,25 @@ public:
                 {
                     const bool dual=MM3D::AndroidCast::native_dual_screen.load();
                     native_dual_draw=dual;
-                    native_inventory_draw=dual&&inventory_hook.inventory_owner&&
-                        guest.Read(MM3D::MenuBackdrop::ScreenContext+8)==inventory_hook.inventory_owner&&
+                    const auto page=inventory_hook.gear ? inventory_hook.gear_page :
+                                                        inventory_hook.inventory_owner;
+                    native_inventory_draw=dual&&page&&
+                        guest.Read(MM3D::MenuBackdrop::ScreenContext+8)==page&&
                         inventory_hook.CurrentPanel(guest);
                 }
 #endif
                 if(native_inventory_draw) {
-                    // Keep the native grid, item sprites, and cursor together on the lower screen.
+                    // Keep the native Items, Masks and Gear layouts with their lower-screen input.
                     inventory_hook.routed.clear();
                     inventory_hook.pass=regs[1];
                     regs[4]=regs[0];
                     break;
                 }
                 MM3D::ScreenShrink::Update(guest); if(MM3D::MenuBackdrop::CodeMatches(guest))menu_backdrop.Pass(guest,regs[0],regs[1]);
-                options_hook.Pass(guest,regs[0],regs[1]); song_reset_hook.Pass(guest,regs[0],regs[1]); double_time_hook.Pass(guest,regs[0],regs[1]); dungeon_map_hook.Pass(guest,regs[0],regs[1]); song_hook.Pass(guest,regs[0],regs[1]); ocarina_hook.Pass(guest,regs[0],regs[1]); item_present_hook.Pass(guest,regs[0],regs[1]);
+                options_hook.Pass(guest,regs[0],regs[1]); song_reset_hook.Pass(guest,regs[0],regs[1]); double_time_hook.Pass(guest,regs[0],regs[1]); item_present_hook.Pass(guest,regs[0],regs[1]);
+                dungeon_map_hook.Pass(guest,regs[0],regs[1],native_dual_draw);
+                song_hook.Pass(guest,regs[0],regs[1],native_dual_draw);
+                ocarina_hook.Pass(guest,regs[0],regs[1],native_dual_draw);
                 if(regs[1]==4) MM3D::ItemSlideInterpolation::Publish({MM3D::guest_frames.load(),
                     MM3D::LinkPoseCapture::interpolation_generation.load(),item_present_hook.panel?item_present_hook.owner:0,
                     item_present_hook.transition_x,item_present_hook.transition_time,item_present_hook.transition_travel,
@@ -1386,20 +1397,25 @@ public:
                 std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
                 void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
             auto& regs=parent.jit->Regs();
+#ifdef ANDROID
+            const bool keep_native_lower = MM3D::AndroidCast::native_dual_screen.load();
+#else
+            constexpr bool keep_native_lower = false;
+#endif
             switch(swi-MM3D::DungeonMap::FirstSVC) {
             case 0: dungeon_map_hook.Capture(guest,regs[0],regs[1]);regs[4]=regs[0];break;
             case 1:
-                dungeon_map_hook.BeforeMap(guest);
+                dungeon_map_hook.BeforeMap(guest,keep_native_lower);
                 regs[14]=MM3D::DungeonMap::PCs[1]+4;regs[15]=0x2a326c;break;
             case 2: dungeon_map_hook.AfterMap(guest);regs[0]=memory.Read8(regs[4]+0x74c);break;
             case 3:
                 if(dungeon_map_hook.valid) MM3D::DungeonMap::LogInput(guest,regs[4],memory.Read8(regs[6]+0xc));
                 regs[0]=memory.Read8(regs[6]+0xc);
-                regs[0]=MM3D::DungeonMap::FilterA(guest,regs[4],regs[0]);
+                if(!keep_native_lower)regs[0]=MM3D::DungeonMap::FilterA(guest,regs[4],regs[0]);
                 break;
             case 4:
                 regs[0]=memory.Read32(regs[4]+0x1c);
-                if(dungeon_map_hook.SkipWorld(guest,regs[4]))regs[15]=MM3D::DungeonMap::WorldEnd;
+                if(!keep_native_lower&&dungeon_map_hook.SkipWorld(guest,regs[4]))regs[15]=MM3D::DungeonMap::WorldEnd;
                 break;
             }
             return;
@@ -1418,10 +1434,16 @@ public:
                 void Write(u32 at,u32 value) { memory.Write32(at,value); }
             } map_memory{memory};
             const auto screen=parent.jit->Regs()[4];
+            bool route_or_hide_minimap = MM3D::Minimap::enabled.load();
+#ifdef ANDROID
+            // Leave the game's map on the physical touchscreen in two-screen modes.
+            route_or_hide_minimap &= !MM3D::AndroidCast::UsesNativeLowerScreen() ||
+                                     MM3D::HudAdjustments::hide_minimap.load();
+#endif
             if (swi==MM3D::NativeMinimap::BeforeSVC) {
-                minimap_hook.Begin(map_memory,screen,MM3D::Minimap::enabled.load(),parent.jit->Regs()[0]);
+                minimap_hook.Begin(map_memory,screen,route_or_hide_minimap,parent.jit->Regs()[0]);
             } else {
-                minimap_hook.End(map_memory,screen,MM3D::Minimap::enabled.load(),
+                minimap_hook.End(map_memory,screen,route_or_hide_minimap,
                     MM3D::Minimap::scale.load(),MM3D::Minimap::opacity.load(),
                     MM3D::Widescreen::Active() ? 400.f+(240.f*16.f/9.f-400.f)/2.f : 400.f);
                 // Emulate the displaced LDR r0,[r4,#0x38], including paths which skip map drawing.

@@ -172,8 +172,9 @@ struct Hook {
         }
         return found==0x7ff;
     }
-    template<class M> void Pass(M& m,U32 manager,U32 screen) {
+    template<class M> void Pass(M& m,U32 manager,U32 screen,bool keep_native_lower=false) {
         pass=screen;if(screen!=4)return;routed.clear();header_y=0;
+        if(keep_native_lower)return;
         // Read the same native title displacement used by the pause header.
         helper.slide_active=true;helper.ReadHeaderTransition(m,manager);helper.slide_active=false;
         header_y=helper.header_native_y;
@@ -353,8 +354,8 @@ struct Hook {
     template<class M> void End(M& m) {
         if(frames.empty())return;for(auto it=frames.back().rbegin();it!=frames.back().rend();++it)m.Write(it->address,it->before);frames.pop_back();
     }
-    template<class M> void BeforeMap(M& m) {
-        armed=valid&&NativeMinimap::Hook::Queue(m,6,before);
+    template<class M> void BeforeMap(M& m,bool keep_native_lower=false) {
+        armed=!keep_native_lower&&valid&&NativeMinimap::Hook::Queue(m,6,before);
     }
     template<class M> void AfterMap(M& m) {
         if(!std::exchange(armed,false)||!valid)return;

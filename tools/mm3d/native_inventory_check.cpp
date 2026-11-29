@@ -2411,6 +2411,7 @@ void SongListChecks() {
     m.words[game+0xccac]=0;h.ReadBars(m);assert(h.bar_height==0);m.words[game+0xccac]=1;
     m.words[manager+28]=bottom;m.words[manager+20]=top;m.words[manager+24]=bgfrom;m.words[manager+12]=bgto;
     m.Queue(bottom,{panel});m.Queue(bgfrom,{bg});auto native_bar=m.Layout("native_bar");m.words[bgto+4]=native_bar;m.words[bgto+0x804]=1;m.words[bgto+0x844]=1;auto original=m.words;
+    h.Pass(m,manager,4,true);assert(!h.panel&&m.words==original);
     h.Pass(m,manager,4);assert(h.panel==panel&&h.background==bg&&m.words[top+0x844]==1&&m.words[bgto+0x844]==29);
     assert(m.words[bgto+4]==bg&&m.words[bgto+4+28*4]==native_bar);
     auto routed=m.words;h.Pass(m,manager,3);h.Begin(m,panel);
@@ -2506,6 +2507,8 @@ void DungeonMapChecks() {
         const auto before_skip=m.words;assert(h.SkipWorld(m,owner)==dungeon&&m.words==before_skip);
         // A is the disabled native zoom action on both recognized map modes.
         assert(D::FilterA(m,owner,0x403)==0x402u);
+        h.Pass(m,manager,4,true);assert(m.words==before_skip&&h.routed.empty());
+        h.BeforeMap(m,true);h.AfterMap(m);assert(m.words==before_skip);
         h.Pass(m,manager,4);
         assert(m.words[q[4]+0x844]==0&&m.words[q[5]+0x844]==1);
         assert(m.words[q[1]+0x844]==unsigned(dungeon)*2&&m.words[q[3]+0x844]==unsigned(dungeon)*2);

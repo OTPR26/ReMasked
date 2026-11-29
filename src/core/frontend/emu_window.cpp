@@ -216,12 +216,14 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
 #if defined(ANDROID) && defined(ENABLE_MM3D_PRESENTATION)
     const int cast_mode = MM3D::AndroidCast::mode.load();
     if (cast_mode != MM3D::AndroidCast::Off && width > 0 && height > 0) {
-        auto cast_layout = Layout::SingleFrameLayout(width, height, !is_secondary, false);
+        auto cast_layout = is_secondary ? Layout::SingleFrameLayout(width, height, false, false) :
+                                          Layout::AndroidBottomScreenLayout(width, height, false);
         cast_layout.render_3d_mode = Settings::StereoRenderOption::Off;
         if (!is_secondary && cast_mode == MM3D::AndroidCast::SingleScreen) {
             cast_layout.bottom_screen_enabled = false;
         } else if (!is_secondary) {
-            const auto [x, y, w, h] = MM3D::AndroidCast::LowerScreenBounds(width, height);
+            const auto [x, y, w, h] = MM3D::AndroidCast::LowerScreenBounds(
+                width, height, Settings::values.screen_bottom_stretch.GetValue());
             cast_layout.bottom_screen = {x, y, x + w, y + h};
         }
         NotifyFramebufferLayoutChanged(cast_layout);

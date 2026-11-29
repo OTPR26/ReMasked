@@ -1080,13 +1080,20 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             if(AndroidMenuStyle::Checkbox("Show frame rate",&state.settings.show_performance))
                 state.settings.Save(state.directory+"presentation.json");
             settings_size_control();
-            constexpr int languages[]={1,2,5}; // Native English, French, Spanish.
-            int selected=0;
-            for(int i=0;i<3;++i)if(PlayerSettings::game_language.load()==languages[i])selected=i;
-            if(AndroidMenuStyle::Combo("Game language",&selected,"English\0Français\0Español\0")) {
-                PlayerSettings::game_language.store(languages[selected]);
+            const auto languages = PlayerSettings::GameLanguageOptions();
+            const int current_language = PlayerSettings::game_language.load();
+            std::string choices;
+            int selected = 0;
+            for (std::size_t index = 0; index < languages.size(); ++index) {
+                choices.append(languages[index].name);
+                choices.push_back('\0');
+                if (languages[index].id == current_language)
+                    selected = static_cast<int>(index);
+            }
+            if (AndroidMenuStyle::Combo("Game language", &selected, choices.c_str())) {
+                PlayerSettings::game_language.store(languages[selected].id);
                 PlayerSettings::game_language_status.store(1);
-                PlayerSettings::set_game_language.store(languages[selected]);
+                PlayerSettings::set_game_language.store(languages[selected].id);
             }
             hover_help("Changes the game's text language. Restart Majora ReMasked to apply. Settings menus remain in English.");
             if(PlayerSettings::game_language_status.load()==3)

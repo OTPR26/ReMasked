@@ -307,7 +307,16 @@ FramebufferLayout SeparateWindowsLayout(u32 width, u32 height, bool is_secondary
     return SingleFrameLayout(width, height, is_secondary, upright);
 }
 
+FramebufferLayout AndroidBottomScreenLayout(u32 width, u32 height, bool upright) {
+    return SingleFrameLayoutForAspect(width, height, true, upright, Settings::AspectRatio::Default);
+}
+
 FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height) {
+#if defined(ANDROID) && defined(ENABLE_MM3D_PRESENTATION)
+    // ReMasked's local second display is the 3DS touchscreen. Older config
+    // files may still contain a generic Azahar secondary layout.
+    return AndroidBottomScreenLayout(width, height, Settings::values.upright_screen.GetValue());
+#else
     const Settings::SecondaryDisplayLayout layout =
         Settings::values.secondary_display_layout.GetValue();
     switch (layout) {
@@ -315,13 +324,7 @@ FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height) {
         return SingleFrameLayout(width, height, false, Settings::values.upright_screen.GetValue());
 
     case Settings::SecondaryDisplayLayout::BottomScreenOnly:
-#if defined(ANDROID) && defined(ENABLE_MM3D_PRESENTATION)
-        return SingleFrameLayoutForAspect(width, height, true,
-                                         Settings::values.upright_screen.GetValue(),
-                                         Settings::AspectRatio::Default);
-#else
         return SingleFrameLayout(width, height, true, Settings::values.upright_screen.GetValue());
-#endif
     case Settings::SecondaryDisplayLayout::SideBySide:
         return LargeFrameLayout(width, height, false, Settings::values.upright_screen.GetValue(),
                                 1.0f, Settings::SmallScreenPosition::MiddleRight);
@@ -342,6 +345,7 @@ FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height) {
         return SingleFrameLayout(width, height, !Settings::values.swap_screen.GetValue(),
                                  Settings::values.upright_screen.GetValue());
     }
+#endif
 }
 
 FramebufferLayout CustomFrameLayout(u32 width, u32 height, bool is_swapped, bool is_portrait_mode) {

@@ -889,12 +889,11 @@ class SettingsDialog final : public QDialog {
         Heading(box, page);
         if (page == QStringLiteral("General")) {
             const int language = DesktopImport::GameLanguage();
-            QStringList languages{QStringLiteral("English"), QStringLiteral("Français"),
-                                  QStringLiteral("Español")};
-            std::vector<int> language_ids{1, 2, 5};
-            if (RomRegion::EuropeanPreview()) {
-                languages << QStringLiteral("Deutsch") << QStringLiteral("Italiano");
-                language_ids.insert(language_ids.end(), {3, 4});
+            QStringList languages;
+            std::vector<int> language_ids;
+            for (const auto& option : PlayerSettings::GameLanguageOptions()) {
+                languages << QString::fromUtf8(option.name);
+                language_ids.push_back(option.id);
             }
             const auto current = std::find(language_ids.begin(), language_ids.end(), language);
             Choice(QStringLiteral("Game language"),

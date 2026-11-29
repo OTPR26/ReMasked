@@ -154,10 +154,10 @@ struct Hook {
         }
         return true;
     }
-    template<class M> void Pass(M& m,U32 manager,U32 screen){
+    template<class M> void Pass(M& m,U32 manager,U32 screen,bool keep_native_lower=false){
         pass=screen;if(screen!=4)return;
         panel=background=0;bg_draw=0;cursors.clear();OcarinaInput::Observe(false);
-        if(!enabled)return;
+        if(keep_native_lower||!enabled)return;
         auto bottom=m.Read(manager+28),top=m.Read(manager+20),bgfrom=m.Read(manager+24),bgto=m.Read(manager+12);
         NativeInventory::Hook::Buckets from,to,bf,bt;
         if(!bottom||!top||!bgfrom||!bgto||!helper.ReadQueue(m,*bottom,from)||!helper.ReadQueue(m,*top,to)||!helper.ReadQueue(m,*bgfrom,bf)||!helper.ReadQueue(m,*bgto,bt))return;
