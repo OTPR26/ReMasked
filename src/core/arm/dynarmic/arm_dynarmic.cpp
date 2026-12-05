@@ -1,5 +1,8 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/interpolation_performance.h"
+#ifdef __ANDROID__
+#include "mm3d/sun_depth_snapshot.h"
+#endif
 #endif
 // Copyright 2016-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -557,7 +560,51 @@ public:
     std::uint16_t MemoryRead16(VAddr vaddr) override {
         return memory.Read16(vaddr);
     }
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    std::optional<u32> TrySunDepthRead(VAddr vaddr) {
+        using namespace MM3D::SunDepth;
+        if ((vaddr & 3u) || vaddr < depth_vaddr || vaddr >= depth_vaddr + depth_bytes) {
+            return std::nullopt;
+        }
+        const auto& regs = parent.jit->Regs();
+        // JIT PC is a block marker. Limit this approximation to the observed
+        // title, code signature, register context and framebuffer.
+        if (regs[15] != 0x00183e20 || regs[14] != 0x00183e20 ||
+            regs[2] != depth_vaddr || (parent.jit->Cpsr() & 0x20u)) {
+            return std::nullopt;
+        }
+        const auto process = parent.system.Kernel().GetCurrentProcess();
+        if (!process || !process->codeset ||
+            process->codeset->program_id != 0x0004000000125500ULL) {
+            return std::nullopt;
+        }
+        const auto table = memory.GetCurrentPageTable();
+        if (!table ||
+            table->attributes[vaddr >> Memory::CITRA_PAGE_BITS] !=
+                Memory::PageType::RasterizerCachedMemory ||
+            table->attributes[0x00183e20 >> Memory::CITRA_PAGE_BITS] !=
+                Memory::PageType::Memory ||
+            memory.Read32OrNullopt(0x00183e20) != 0xe5d000c5u ||
+            memory.Read32OrNullopt(0x00183e24) != 0xe1a01fc4u ||
+            memory.Read32OrNullopt(0x00183e90) != 0xe79a0100u) {
+            return std::nullopt;
+        }
+        // The rasterizer confirms the exact dirty depth owner before it can
+        // supply a completed snapshot. No approximate bytes are written to RAM.
+        ReadOverride request{vaddr - Memory::VRAM_VADDR + Memory::VRAM_PADDR, {}};
+        ReadOverrideScope scope{request};
+        MM3D::InterpolationPerformance::GuestReadScope origin{vaddr, regs[15], regs[14]};
+        const u32 exact_or_backing = memory.Read32(vaddr);
+        return request.value.value_or(exact_or_backing);
+    }
+#endif
+
     std::uint32_t MemoryRead32(VAddr vaddr) override {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+        if (const auto value = TrySunDepthRead(vaddr)) {
+            return *value;
+        }
+#endif
 #ifdef ENABLE_MM3D_PRESENTATION
         if(vaddr>=Memory::VRAM_VADDR && vaddr<Memory::VRAM_VADDR_END &&
            MM3D::InterpolationPerformance::pending.load(std::memory_order_relaxed)) {

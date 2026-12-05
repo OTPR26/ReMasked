@@ -4,6 +4,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/rasterizer_cache/surface_base.h"
+#include "mm3d/sun_depth_snapshot.h"
+#include "video_core/utils.h"
 
 using namespace VideoCore;
 
@@ -84,4 +86,68 @@ TEST_CASE("Depth readback coalesces owned tiles", "[video_core][depth_readback]"
     surface.levels = 2;
     surface.UpdateParams();
     REQUIRE(surface.GetFlushInterval(request, full) == full);
+}
+
+TEST_CASE("Bounded depth prefetch covers MM3D visibility samples", "[video_core][depth_readback]") {
+    SurfaceParams params;
+    params.addr = 0x18537fc0;
+    params.width = params.stride = 512;
+    params.height = 400;
+    params.is_tiled = true;
+    params.pixel_format = PixelFormat::D24S8;
+    params.UpdateParams();
+    SurfaceBase surface{params, {}};
+    const auto full = surface.GetInterval();
+    constexpr PAddr addresses[] = {0x185aa86c, 0x185aa7bc, 0x185ae7c4, 0x185ae714};
+    const auto first = SurfaceInterval{addresses[0], addresses[0]+4};
+    const auto window = surface.GetFlushInterval(first, full, true);
+    REQUIRE(window.upper() - window.lower() == 48 * 1024);
+    REQUIRE((window & full) == window);
+    REQUIRE(surface.FromInterval(window).height == 24);
+    SurfaceRegions remaining;
+    remaining += full;
+    remaining -= window;
+    for (const auto at : addresses) {
+        const SurfaceInterval read{at, at+4};
+        REQUIRE((window & read) == read);
+        REQUIRE(boost::icl::is_empty(remaining & read));
+        // Any of the four samples can be first after a camera movement.
+        const auto alternate = surface.GetFlushInterval(read, full, true);
+        for (const auto other : addresses) {
+            const SurfaceInterval next{other, other+4};
+            REQUIRE((alternate & next) == next);
+        }
+    }
+    remaining += full;
+    REQUIRE_FALSE(boost::icl::is_empty(remaining & first));
+
+    const SurfaceInterval owned{addresses[0]-4, addresses[0]+8};
+    REQUIRE(surface.GetFlushInterval(first, owned, true) == owned);
+    const SurfaceInterval begin{params.addr, params.addr+4};
+    const SurfaceInterval finish{params.end-4, params.end};
+    for (const auto read : {begin, finish}) {
+        const auto selected = surface.GetFlushInterval(read, full, true);
+        REQUIRE((selected & full) == selected);
+        REQUIRE((selected & read) == read);
+        REQUIRE(selected.upper() - selected.lower() <= 48 * 1024);
+    }
+    REQUIRE(surface.GetFlushInterval(first, full).upper() -
+            surface.GetFlushInterval(first, full).lower() == 256);
+}
+
+
+TEST_CASE("Sun snapshot word conversion follows tiled depth layout", "[video_core][depth_readback]") {
+    using namespace MM3D::SunDepth;
+    for (u32 row = 0; row < 3; ++row) {
+        for (u32 tile_x = 0; tile_x < 64; ++tile_x) {
+            for (u32 y = 0; y < 8; ++y) {
+                for (u32 x = 0; x < 8; ++x) {
+                    const u32 offset = row * row_bytes + tile_x * 256 +
+                                       VideoCore::MortonInterleave(x,y) * 4;
+                    REQUIRE(LinearWordIndex(offset,3) == (23-row*8-y)*512+tile_x*8+x);
+                }
+            }
+        }
+    }
+    REQUIRE(GuestDepthWord(0x123456ab) == 0xab123456);
 }
