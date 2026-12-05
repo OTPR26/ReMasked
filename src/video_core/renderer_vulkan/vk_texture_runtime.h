@@ -5,6 +5,7 @@
 #pragma once
 
 #include <span>
+#include <optional>
 #include "video_core/rasterizer_cache/framebuffer_base.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
 #include "video_core/rasterizer_cache/surface_base.h"
@@ -173,6 +174,22 @@ private:
     StreamBuffer upload_buffer;
     StreamBuffer download_buffer;
     u32 num_swapchain_images;
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    struct SunSlot {
+        vk::Buffer buffer{};
+        VmaAllocation allocation{};
+        void* mapped{};
+        vk::Image image{};
+        u64 tick{}, frame{}, epoch{};
+        u32 first{}, last{}, scale{};
+        bool host_ready{};
+    };
+    std::array<SunSlot, 3> sun_slots{};
+    u64 sun_last_issue_frame = ~u64{0};
+    u64 sun_last_issue_epoch{};
+    std::optional<u32> SunSnapshot(Surface& surface, PAddr addr,
+                                    VideoCore::SurfaceInterval dirty);
+#endif
 };
 
 class Surface : public VideoCore::SurfaceBase {
@@ -260,6 +277,12 @@ public:
     /// Downloads pixel data to staging from a rectangle region of the surface texture
     void Download(const VideoCore::BufferTextureCopy& download,
                   const VideoCore::StagingData& staging);
+
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    std::optional<u32> TrySunSnapshot(PAddr addr, VideoCore::SurfaceInterval dirty) {
+        return runtime.SunSnapshot(*this, addr, dirty);
+    }
+#endif
 
     /// Scales up the surface to match the new resolution scale.
     void ScaleUp(u32 new_scale);

@@ -1,6 +1,9 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/tunic_color.h"
 #include "mm3d/sword_icon.h"
+#ifdef __ANDROID__
+#include "mm3d/sun_depth_snapshot.h"
+#endif
 #endif
 // Copyright 2015-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -1258,6 +1261,9 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
 
 template <class T>
 void RasterizerCache<T>::ClearAll(bool flush) {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    MM3D::SunDepth::epoch.fetch_add(1, std::memory_order_relaxed);
+#endif
     const auto flush_interval = PageMap::interval_type::right_open(0x0, 0xFFFFFFFF);
     // Force flush all surfaces from the cache
     if (flush) {
@@ -1295,7 +1301,32 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
         }
         Surface& surface = slot_surfaces[surface_id];
 
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+        // Restrict the approximation and its coalesced exact fallback to
+        // verified MM3D reads of the observed Vulkan depth surface.
+        bool prefetch_sun_rows = false;
+        if (auto* read = MM3D::SunDepth::active_read;
+            read && !flush_surface_id && size == 4 && read->paddr == addr &&
+            (region & flush_interval) == flush_interval &&
+            surface.addr == MM3D::SunDepth::depth_paddr &&
+            surface.width == MM3D::SunDepth::depth_width &&
+            surface.height == MM3D::SunDepth::depth_height &&
+            surface.stride == surface.width && surface.is_tiled && surface.levels == 1 &&
+            surface.pixel_format == PixelFormat::D24S8 &&
+            surface.type == SurfaceType::DepthStencil && surface.IsRegionValid(flush_interval)) {
+            if constexpr (requires { surface.TrySunSnapshot(addr, region); }) {
+                prefetch_sun_rows = true;
+                if (auto value = surface.TrySunSnapshot(addr, region)) {
+                    read->value = value;
+                    // Keep the region dirty. Non-guarded reads remain exact.
+                    return;
+                }
+            }
+        }
+        const auto interval = surface.GetFlushInterval(flush_interval, region, prefetch_sun_rows);
+#else
         const auto interval = surface.GetFlushInterval(flush_interval, region);
+#endif
         ASSERT_MSG(surface.IsRegionValid(interval), "Region owner has invalid regions");
 
         const DebugScope scope{runtime, Common::Vec4f{0.f, 0.f, 0.f, 1.f},
@@ -1336,6 +1367,14 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
     }
 
     const SurfaceInterval invalid_interval(addr, addr + size);
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    // CPU writes must invalidate snapshots; normal GPU depth redraws are the
+    // expected producer of next-frame snapshots and do not change the epoch.
+    if (!region_owner_id && addr < MM3D::SunDepth::depth_paddr + MM3D::SunDepth::depth_bytes &&
+        u64(addr) + size > MM3D::SunDepth::depth_paddr) {
+        MM3D::SunDepth::epoch.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
 
     if (region_owner_id) {
         Surface& region_owner = slot_surfaces[region_owner_id];
@@ -1423,6 +1462,10 @@ void RasterizerCache<T>::RegisterSurface(SurfaceId surface_id) {
 template <class T>
 void RasterizerCache<T>::UnregisterSurface(SurfaceId surface_id) {
     Surface& surface = slot_surfaces[surface_id];
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    if (surface.addr == MM3D::SunDepth::depth_paddr && surface.pixel_format == PixelFormat::D24S8)
+        MM3D::SunDepth::epoch.fetch_add(1, std::memory_order_relaxed);
+#endif
     ASSERT_MSG(True(surface.flags & SurfaceFlagBits::Registered),
                "Trying to unregister an already unregistered surface");
 

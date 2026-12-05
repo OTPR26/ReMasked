@@ -56,8 +56,25 @@ public:
         return modification_tick;
     }
 
-    SurfaceInterval GetFlushInterval(SurfaceInterval request, SurfaceInterval dirty) {
+    SurfaceInterval GetFlushInterval(SurfaceInterval request, SurfaceInterval dirty,
+                                     bool prefetch_depth_rows = false) {
         const auto selected = SurfaceParams::GetFlushInterval(request, dirty);
+        // MM3D sun visibility fallback: neighboring samples
+        // straddle tiles in two adjacent tile rows. Fetch a bounded window once,
+        // retaining the normal ownership and invalidation rules.
+        if (prefetch_depth_rows && pixel_format == PixelFormat::D24S8 &&
+            type == SurfaceType::DepthStencil && is_tiled && levels == 1 &&
+            width == 512 && stride == width && height == 400 &&
+            request.upper() - request.lower() <= 8 &&
+            !boost::icl::is_empty(selected) && selected != dirty) {
+            const u32 row_bytes = BytesInPixels(stride * 8);
+            const u32 row = (selected.lower() - addr) / row_bytes;
+            const PAddr first = addr + (row > 0 ? row - 1 : 0) * row_bytes;
+            const PAddr last = end - first < 3 * row_bytes ? end : first + 3 * row_bytes;
+            // Clip to this dirty owner, never flushing CPU-owned or other
+            // surfaces' bytes. The normal dirty-region map tracks reuse.
+            return SurfaceInterval{first, last} & dirty & GetInterval();
+        }
         if (modification_tick != readback_tick) {
             readback_tick = modification_tick;
             tile_readbacks = 0;

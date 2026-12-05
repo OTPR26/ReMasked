@@ -1,5 +1,8 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/interpolation_performance.h"
+#ifdef __ANDROID__
+#include "mm3d/sun_depth_snapshot.h"
+#endif
 #endif
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -7,6 +10,7 @@
 
 #include "video_core/renderer_vulkan/vk_texture_runtime.h"
 
+#include <cstring>
 #include <limits>
 #include <span>
 #include <string>
@@ -297,7 +301,123 @@ TextureRuntime::TextureRuntime(const Instance& instance, Scheduler& scheduler,
                       DOWNLOAD_BUFFER_SIZE, BufferType::Download},
       num_swapchain_images{num_swapchain_images_} {}
 
-TextureRuntime::~TextureRuntime() = default;
+TextureRuntime::~TextureRuntime() {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    for (auto& slot : sun_slots) {
+        if (!slot.allocation) continue;
+        if (slot.tick && !scheduler.IsFree(slot.tick)) scheduler.Wait(slot.tick);
+        vmaDestroyBuffer(instance.GetAllocator(), static_cast<VkBuffer>(slot.buffer), slot.allocation);
+    }
+#endif
+}
+
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+std::optional<u32> TextureRuntime::SunSnapshot(Surface& surface, PAddr address,
+                                               VideoCore::SurfaceInterval dirty) {
+    using namespace MM3D::SunDepth;
+    const u64 current_frame = frame.load(std::memory_order_relaxed);
+    const u64 generation = epoch.load(std::memory_order_relaxed);
+    scheduler.GetMasterSemaphore()->Refresh();
+    std::optional<u32> result;
+    SunSlot* best = nullptr;
+    for (auto& s : sun_slots) {
+        if (!s.tick || s.epoch != generation || s.image != surface.Image() ||
+            s.scale != surface.res_scale || s.frame >= current_frame ||
+            current_frame - s.frame > max_age || address < s.first || address + 4 > s.last)
+            continue;
+        if (!scheduler.IsFree(s.tick)) continue;
+        if (!best || s.frame > best->frame) best = &s;
+    }
+    if (best) {
+        if (!best->host_ready) {
+            best->host_ready = vmaInvalidateAllocation(instance.GetAllocator(), best->allocation, 0,
+                                                        best->last - best->first) == VK_SUCCESS;
+        }
+        if (best->host_ready) {
+            const u32 rows = (best->last - best->first) / row_bytes;
+            const u32 index = LinearWordIndex(address - best->first, rows);
+            u32 packed{};
+            std::memcpy(&packed, static_cast<const u8*>(best->mapped) + index * 4, 4);
+            result = GuestDepthWord(packed);
+        }
+    }
+
+    // Record at most one small snapshot per native swap. No explicit submit or
+    // Finish: the ordinary frame-end submission signals this resource tick.
+    // The existing depth conversion ends the render pass before dispatch.
+    if (sun_last_issue_frame == current_frame && sun_last_issue_epoch == generation)
+        return result;
+    const u32 row = (address - surface.addr) / row_bytes;
+    const u32 first = surface.addr + (row ? row - 1 : 0) * row_bytes;
+    const u32 last = std::min(surface.end, first + snapshot_bytes);
+    const VideoCore::SurfaceInterval window{first, last};
+    if ((window & dirty) != window || !surface.IsRegionValid(window) ||
+        !surface.Image() || last <= first || (last - first) % row_bytes)
+        return result;
+
+    SunSlot* target = nullptr;
+    for (auto& s : sun_slots) {
+        if (!s.tick) { target = &s; break; }
+        if (scheduler.IsFree(s.tick) && &s != best &&
+            (!target || s.frame < target->frame)) target = &s;
+    }
+    if (!target) return result;
+    if (!target->allocation) {
+        const VkBufferCreateInfo buffer_info{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = snapshot_bytes,
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        const VmaAllocationCreateInfo alloc_info{
+            .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        };
+        VkBuffer raw{};
+        VmaAllocationInfo mapped_info{};
+        if (vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &alloc_info, &raw,
+                            &target->allocation, &mapped_info) != VK_SUCCESS) {
+            target->allocation = {};
+            return result;
+        }
+        target->buffer = vk::Buffer{raw};
+        target->mapped = mapped_info.pMappedData;
+    }
+    if (!target->mapped) return result;
+    const auto flush_info = surface.FromInterval(window);
+    const VideoCore::BufferTextureCopy copy{
+        .buffer_offset = 0,
+        .buffer_size = last - first,
+        .texture_rect = surface.GetSubRect(flush_info),
+        .texture_level = 0,
+    };
+    if (!blit_helper.DepthToBuffer(surface, target->buffer, copy)) return result;
+    scheduler.Record([buffer = target->buffer, bytes = last - first](vk::CommandBuffer cmdbuf) {
+        const vk::BufferMemoryBarrier barrier{
+            .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+            .dstAccessMask = vk::AccessFlagBits::eHostRead,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = buffer,
+            .offset = 0,
+            .size = bytes,
+        };
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                               vk::PipelineStageFlagBits::eHost, {}, {}, barrier, {});
+    });
+    target->tick = scheduler.CurrentTick();
+    target->frame = current_frame;
+    target->epoch = generation;
+    target->image = surface.Image();
+    target->scale = surface.res_scale;
+    target->first = first;
+    target->last = last;
+    target->host_ready = false;
+    sun_last_issue_frame = current_frame;
+    sun_last_issue_epoch = generation;
+    return result;
+}
+#endif
 
 VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
     StreamBuffer& buffer = upload ? upload_buffer : download_buffer;
