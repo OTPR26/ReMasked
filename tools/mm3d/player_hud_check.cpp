@@ -1,10 +1,11 @@
 // Focused player HUD checks; reuses the native widget-memory fixture.
 // clang++ -std=c++20 -Isrc tools/mm3d/player_hud_check.cpp -o /tmp/player-hud-check
 #undef NDEBUG
+#include "mm3d/player_hud.h"
+
 #define main native_inventory_checks_main
 #include "native_inventory_check.cpp"
 #undef main
-#include "mm3d/player_hud.h"
 namespace P = MM3D::PlayerHud;
 namespace H = MM3D::HudAdjustments;
 void OpacityChecks() {
