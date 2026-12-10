@@ -6,6 +6,7 @@ release gate, not a substitute for reviewing source, licenses, and screenshots.
 import argparse
 import io
 import glob
+import hashlib
 from pathlib import Path
 import tarfile
 import zipfile
@@ -95,6 +96,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('files', nargs='+')
     parser.add_argument('--private-prefix', action='append', default=[])
+    parser.add_argument('--report-member-ids', action='store_true',
+                        help='Report hashes of affected member names without logging paths.')
     args = parser.parse_args()
     forbidden = patterns(args.private_prefix or [str(Path.home())])
     failed = False
@@ -114,6 +117,9 @@ def main():
             for _, reason in issues:
                 counts[reason] = counts.get(reason, 0) + 1
             print(f'{path.name}: FAIL {counts}')
+            if args.report_member_ids:
+                for name, reason in issues:
+                    print(f'  {reason}: {hashlib.sha256(name.encode()).hexdigest()}')
         else:
             print(f'{path.name}: PASS')
     raise SystemExit(1 if failed else 0)

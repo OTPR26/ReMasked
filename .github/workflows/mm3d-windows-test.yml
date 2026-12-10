@@ -81,7 +81,7 @@ jobs:
             build-windows/Testing/Temporary/LastTestsFailed.log
           if-no-files-found: ignore
       - name: Check package privacy
-        run: python tools/mm3d/check_release_privacy.py artifacts/Majora-ReMasked-${{ steps.release.outputs.version }}-Windows-x64.zip
+        run: python tools/mm3d/check_release_privacy.py --report-member-ids artifacts/Majora-ReMasked-${{ steps.release.outputs.version }}-Windows-x64.zip
       - uses: actions/upload-artifact@v7
         with:
           name: Majora-ReMasked-${{ steps.release.outputs.version }}-Windows-x64-${{ github.sha }}
@@ -154,7 +154,7 @@ jobs:
             build-windows-arm64/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
       - name: Check package privacy
-        run: python tools/mm3d/check_release_privacy.py artifacts/Majora-ReMasked-*-Windows-arm64*
+        run: python tools/mm3d/check_release_privacy.py --report-member-ids artifacts/Majora-ReMasked-*-Windows-arm64*
       - uses: actions/upload-artifact@v7
         with:
           name: Majora-ReMasked-Windows-arm64-${{ github.sha }}
