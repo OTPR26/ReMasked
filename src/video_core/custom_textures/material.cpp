@@ -8,6 +8,7 @@
 #include "core/frontend/image_interface.h"
 #include "video_core/custom_textures/material.h"
 #ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/dpad_cross_atlas.h"
 #include "mm3d/tunic_color.h"
 #include "mm3d/sword_icon.h"
 #endif
@@ -93,6 +94,9 @@ void CustomTexture::LoadPNG(std::span<const u8> input, bool flip_png) {
     }
     format = CustomPixelFormat::RGBA8;
 #ifdef ENABLE_MM3D_PRESENTATION
+    if (type == MapType::Color && std::ranges::any_of(hashes, MM3D::DpadCrossAtlas::IsHudAtlas)) {
+        MM3D::DpadCrossAtlas::AddQuietCross(data, width, height, !flip_png);
+    }
     if(type==MapType::Color)
         for(const auto hash:hashes)if(MM3D::TunicColor::Texture(hash)) {
             MM3D::TunicColor::Apply(hash,data);break;
@@ -108,6 +112,12 @@ void CustomTexture::LoadDDS(std::span<const u8> input) {
     ddsktx_format dds_format{};
     image_interface.DecodeDDS(data, width, height, dds_format, input);
     format = ToCustomPixelFormat(dds_format);
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (type == MapType::Color && format == CustomPixelFormat::RGBA8 &&
+        std::ranges::any_of(hashes, MM3D::DpadCrossAtlas::IsHudAtlas)) {
+        MM3D::DpadCrossAtlas::AddQuietCross(data, width, height, false);
+    }
+#endif
 }
 
 void Material::LoadFromDisk(bool flip_png) noexcept {

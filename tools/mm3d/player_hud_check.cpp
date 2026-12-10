@@ -1,5 +1,6 @@
 // Focused player HUD checks; reuses the native widget-memory fixture.
 // clang++ -std=c++20 -Isrc tools/mm3d/player_hud_check.cpp -o /tmp/player-hud-check
+#undef NDEBUG
 #define main native_inventory_checks_main
 #include "native_inventory_check.cpp"
 #undef main
@@ -135,6 +136,7 @@ void TatlAnchorChecks() {
 }
 void TatlCueChecks() {
     namespace T = MM3D::TouchHud;
+    namespace A = MM3D::DpadCrossAtlas;
     Memory m;
     P::Hook hook;
     const auto word = [](float x) { return std::bit_cast<U32>(x); };
@@ -181,7 +183,8 @@ void TatlCueChecks() {
         m.words[hud+0x19c] = 0xab000000 | state<<8;
         const auto before = m.words;
         hook.Begin(m,hud2);
-        assert(*m.Read(cross_geo+0x28) == word((state == 4 ? 193.f : 40.f)/512));
+        assert(*m.Read(cross_geo+0x28) == word(float(state == 4 ? A::QuietX : A::CrossX) / A::Width));
+        assert(*m.Read(cross_geo+0x2c) == word(float(state == 4 ? A::QuietY : A::CrossY) / A::Height));
         assert(bool(*m.Read(right+0xd4) & 1) == !calling);
         P::Bounds slot;
         assert(hook.Measure(m, right, slot));
@@ -222,6 +225,37 @@ void TatlCueChecks() {
     hook.End(m);
     assert(m.words == before);
     T::Publish({});
+}
+void DpadCrossAtlasChecks() {
+    using namespace MM3D::DpadCrossAtlas;
+    for (const auto scale : {1u, 8u}) {
+        const auto width = Width * scale, height = Height * scale;
+        const auto side = CrossSize * scale;
+        for (const bool top_down : {true, false}) {
+            std::vector<std::uint8_t> pixels(std::size_t(width) * height * 4, 0x77);
+            const auto pixel = [&](unsigned x, unsigned y) {
+                return pixels.data() + (std::size_t(top_down ? y : height - 1 - y) * width + x) * 4;
+            };
+            // Use different color components on each row so a vertical flip fails.
+            for (unsigned y = 0; y < side; ++y) {
+                std::fill_n(pixel(CrossX * scale, CrossY * scale + y), side * 4, y + 1);
+            }
+            const auto before = pixels;
+            auto expected = before;
+            for (unsigned y = 0; y < side; ++y) {
+                for (unsigned x = 0; x < side; ++x) {
+                    const bool dot = x / scale + CrossX >= DotX &&
+                                     x / scale + CrossX < DotX + DotSize &&
+                                     y / scale + CrossY >= DotY &&
+                                     y / scale + CrossY < DotY + DotSize;
+                    const auto at = pixel(QuietX * scale + x, QuietY * scale + y) - pixels.data();
+                    std::fill_n(expected.begin() + at, 4, dot ? 0 : y + 1);
+                }
+            }
+            AddQuietCross(pixels, width, height, top_down);
+            assert(pixels == expected);
+        }
+    }
 }
 void PlayerHudChecks() {
     Memory m; P::Hook hook;
@@ -532,4 +566,4 @@ void CarrotChecks() {
     }
     P::ApplyCarrots({});H::Apply({});hook.Begin(m,hud);assert(m.words==original);hook.End(m);
 }
-int main(){BannerChecks();OpacityChecks();MagicHeightChecks();TimerAnchorChecks();TatlAnchorChecks();TatlCueChecks();CarrotChecks();IndividualButtonChecks();HideMinimapChecks();HeartSpacingChecks();PlayerHudChecks();PlayerMagicShadowChecks();PlayerMinimapChecks();SmallGameplayMapChecks();std::cout<<"Player HUD checks passed\n";}
+int main(){BannerChecks();OpacityChecks();MagicHeightChecks();TimerAnchorChecks();TatlAnchorChecks();TatlCueChecks();DpadCrossAtlasChecks();CarrotChecks();IndividualButtonChecks();HideMinimapChecks();HeartSpacingChecks();PlayerHudChecks();PlayerMagicShadowChecks();PlayerMinimapChecks();SmallGameplayMapChecks();std::cout<<"Player HUD checks passed\n";}

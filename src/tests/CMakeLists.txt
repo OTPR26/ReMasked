@@ -38,6 +38,11 @@ if (ENABLE_LIBRETRO)
 endif()
 
 add_test(NAME tests COMMAND tests)
+if (ENABLE_MM3D_PRESENTATION AND ENABLE_QT)
+    add_executable(remasked_hud_tests ../../tools/mm3d/player_hud_check.cpp)
+    target_include_directories(remasked_hud_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    add_test(NAME remasked_hud_tests COMMAND remasked_hud_tests)
+endif()
 if (ENABLE_QT)
     add_executable(desktop_icon_tests
         input_common/launcher_icon.cpp

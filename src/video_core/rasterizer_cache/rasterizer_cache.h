@@ -1,4 +1,5 @@
 #ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/dpad_cross_atlas.h"
 #include "mm3d/tunic_color.h"
 #include "mm3d/sword_icon.h"
 #endif
@@ -1060,6 +1061,16 @@ void RasterizerCache<T>::UploadSurface(Surface& surface, SurfaceInterval interva
                   runtime.NeedsConversion(surface));
 
 #ifdef ENABLE_MM3D_PRESENTATION
+    if (load_info.width == MM3D::DpadCrossAtlas::Width &&
+        load_info.height == MM3D::DpadCrossAtlas::Height &&
+        load_info.pixel_format == PixelFormat::ETC1A4) {
+        const auto hash = Common::ComputeHash64<Common::HashAlgo64::CityHash>(upload_data.data(),
+                                                                            upload_data.size());
+        if (MM3D::DpadCrossAtlas::IsHudAtlas(hash)) {
+            MM3D::DpadCrossAtlas::AddQuietCross(staging.mapped, load_info.width, load_info.height,
+                                               false);
+        }
+    }
     if(MM3D::TunicColor::selected.load()!=0 &&
        (load_info.pixel_format==PixelFormat::ETC1 || load_info.pixel_format==PixelFormat::ETC1A4)) {
         const auto hash=Common::ComputeHash64<Common::HashAlgo64::CityHash>(upload_data.data(),upload_data.size());
@@ -1133,6 +1144,17 @@ bool RasterizerCache<T>::UploadCustomSurface(SurfaceId surface_id, SurfaceInterv
     surface.flags |= SurfaceFlagBits::Custom;
 
     const auto upload = [this, level, surface_id, material]() -> bool {
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (MM3D::DpadCrossAtlas::IsHudAtlas(material->hash)) {
+            // An atlas we cannot prepare must use the native fallback. Other
+            // custom textures still use their selected formats.
+            if (!material->IsDecoded() || material->format != CustomPixelFormat::RGBA8 ||
+                !MM3D::DpadCrossAtlas::SupportsImage(material->width, material->height,
+                                                   material->Map(MapType::Color)->data.size())) {
+                return false;
+            }
+        }
+#endif
         ASSERT_MSG(True(slot_surfaces[surface_id].flags & SurfaceFlagBits::Custom),
                    "Surface is not suitable for custom upload, aborting!");
         if (!slot_surfaces[surface_id].IsCustom()) {

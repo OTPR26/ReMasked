@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "mm3d/dpad_cross_atlas.h"
 #include "mm3d/native_inventory.h"
 #include "mm3d/tatl_reminders.h"
 #include "mm3d/touch_hud.h"
@@ -44,16 +45,24 @@ void PlaceCue(M& m, PlayerHud& player_hud, Bounds& right_slot, const std::vector
             }
         }
         if (!*calling) {
-            // The native cross includes the red dot. The second atlas
-            // tile preserves the outline for frames without a Tatl prompt.
+            using namespace DpadCrossAtlas;
+#ifdef IOS
+            // The separate iOS/tvOS renderer uses the original atlas tile.
+            constexpr auto quiet_x = AuthoredQuietX;
+            constexpr auto quiet_y = AuthoredQuietY;
+#else
+            constexpr auto quiet_x = QuietX;
+            constexpr auto quiet_y = QuietY;
+#endif
             for (const char* name : {"always_dpad_outline", "pane_dpad"}) {
                 const auto node = find(name);
                 const auto geo = node ? geometry(node) : 0;
-                if (!geo || m.Read(geo + 0x28) != word(40.f / 512) ||
-                    m.Read(geo + 0x2c) != word(40.f / 256) ||
-                    m.Read(geo + 0x30) != word(26.f / 512) ||
-                    m.Read(geo + 0x34) != word(26.f / 256)) continue;
-                if (!stage(geo + 0x28, 193.f / 512) || !stage(geo + 0x2c, 1.f / 256))
+                if (!geo || m.Read(geo + 0x28) != word(float(CrossX) / Width) ||
+                    m.Read(geo + 0x2c) != word(float(CrossY) / Height) ||
+                    m.Read(geo + 0x30) != word(float(CrossSize) / Width) ||
+                    m.Read(geo + 0x34) != word(float(CrossSize) / Height)) continue;
+                if (!stage(geo + 0x28, float(quiet_x) / Width) ||
+                    !stage(geo + 0x2c, float(quiet_y) / Height))
                     return;
             }
         } else if (right) {
