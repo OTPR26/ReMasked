@@ -1612,14 +1612,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
                 {
                     using BF=Pica::FramebufferRegs::BlendFactor;
                     const auto& blend=pipeline_info.state.blending;
-                    const auto& depth=pipeline_info.state.depth_stencil;
+                    const auto& depth_state=pipeline_info.state.depth_stencil;
                     const auto& tex=regs.texturing.main_config;
                     const unsigned count=regs.pipeline.num_vertices;
                     if((count==120 || count==192 || count==288) && !map_camera &&
                        blend.blend_enable && blend.src_color_blend_factor==BF::SourceAlpha &&
                        blend.color_blend_eq==Pica::FramebufferRegs::BlendEquation::Add &&
-                       blend.color_write_mask==15 && depth.depth_test_enable &&
-                       !depth.depth_write_enable && !depth.stencil_test_enable) {
+                       blend.color_write_mask==15 && depth_state.depth_test_enable &&
+                       !depth_state.depth_write_enable && !depth_state.stencil_test_enable) {
                         namespace W=MM3D::WaterModelInterpolation;
                         W::Sample sample{};auto model=Identity();
                         for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)
@@ -1652,14 +1652,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
                 {
                     using BF=Pica::FramebufferRegs::BlendFactor;
                     const auto& blend=pipeline_info.state.blending;
-                    const auto& depth=pipeline_info.state.depth_stencil;
+                    const auto& depth_state=pipeline_info.state.depth_stencil;
                     const unsigned count=regs.pipeline.num_vertices;
                     if((count==12 || count==24 || count==144 || count==180 || count==324) && !map_camera &&
                        blend.blend_enable && blend.src_color_blend_factor==BF::SourceAlpha &&
                        blend.dst_color_blend_factor==BF::One &&
                        blend.color_blend_eq==Pica::FramebufferRegs::BlendEquation::Add &&
-                       blend.color_write_mask==15 && depth.depth_test_enable &&
-                       !depth.depth_write_enable && !depth.stencil_test_enable) {
+                       blend.color_write_mask==15 && depth_state.depth_test_enable &&
+                       !depth_state.depth_write_enable && !depth_state.stencil_test_enable) {
                         namespace E=MM3D::MovingEffectInterpolation;
                         E::Sample sample{};auto model=Identity();
                         for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)
@@ -2380,14 +2380,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
             pica.vs_setup.GetSwizzleDataHash(), regs.pipeline.num_vertices,
             pica.vs_setup.uniforms.f[10].w.ToFloat32(),true)) {
         const auto& blend = pipeline_info.state.blending;
-        const auto& depth = pipeline_info.state.depth_stencil;
+        const auto& depth_state = pipeline_info.state.depth_stencil;
         const auto& textures = regs.texturing.main_config;
         using BF = Pica::FramebufferRegs::BlendFactor;
         if (blend.blend_enable && blend.src_color_blend_factor == BF::SourceAlpha &&
             blend.dst_color_blend_factor == BF::OneMinusSourceAlpha &&
             blend.color_blend_eq == Pica::FramebufferRegs::BlendEquation::Add &&
-            blend.color_write_mask == 15 && !depth.depth_test_enable &&
-            !depth.stencil_test_enable && textures.texture0_enable &&
+            blend.color_write_mask == 15 && !depth_state.depth_test_enable &&
+            !depth_state.stencil_test_enable && textures.texture0_enable &&
             !textures.texture1_enable && !textures.texture2_enable) {
             MM3D::MessageInterpolation::Values values{};
             for (unsigned r = 0; r < values.size(); ++r)
@@ -2451,17 +2451,17 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     CpuDraw file_select_cpu_draw{};
     {
         const auto& blend=pipeline_info.state.blending;
-        const auto& depth=pipeline_info.state.depth_stencil;
+        const auto& depth_state=pipeline_info.state.depth_stencil;
         const auto& textures=regs.texturing.main_config;
         const unsigned texture_mask=unsigned(textures.texture0_enable) |
             (unsigned(textures.texture1_enable)<<1) | (unsigned(textures.texture2_enable)<<2);
         if (MM3D::CameraMidpoint::present_60.load() && replay_geometry && succeeded &&
             !shadow_rendering && using_color_fb && !use_pause &&
             MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight()) &&
-            !depth.depth_test_enable && !depth.stencil_test_enable && blend.color_write_mask==15 &&
+            !depth_state.depth_test_enable && !depth_state.stencil_test_enable && blend.color_write_mask==15 &&
             MM3D::FileSelectInterpolation::Candidate(pica.vs_setup.GetProgramCodeHash(),
                 pica.vs_setup.GetSwizzleDataHash(),
-                texture_mask,depth.depth_write_enable,blend.blend_enable,
+                texture_mask,depth_state.depth_write_enable,blend.blend_enable,
                 unsigned(blend.src_color_blend_factor.Value()),
                 unsigned(blend.dst_color_blend_factor.Value()),
                 unsigned(blend.color_blend_eq.Value()),regs.pipeline.num_vertices)) {
@@ -2532,13 +2532,13 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
        !shadow_rendering && using_color_fb && !use_pause &&
        MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight())) {
         const auto& blend=pipeline_info.state.blending;
-        const auto& depth=pipeline_info.state.depth_stencil;
+        const auto& depth_state=pipeline_info.state.depth_stencil;
         const auto& textures=regs.texturing.main_config;
-        if(!depth.depth_test_enable && !depth.stencil_test_enable && blend.color_write_mask==15 &&
+        if(!depth_state.depth_test_enable && !depth_state.stencil_test_enable && blend.color_write_mask==15 &&
            MM3D::FileSelectInterpolation::Candidate(pica.vs_setup.GetProgramCodeHash(),
                pica.vs_setup.GetSwizzleDataHash(),unsigned(textures.texture0_enable)|
                    (unsigned(textures.texture1_enable)<<1)|(unsigned(textures.texture2_enable)<<2),
-               depth.depth_write_enable,blend.blend_enable,unsigned(blend.src_color_blend_factor.Value()),
+               depth_state.depth_write_enable,blend.blend_enable,unsigned(blend.src_color_blend_factor.Value()),
                unsigned(blend.dst_color_blend_factor.Value()),unsigned(blend.color_blend_eq.Value()),
                regs.pipeline.num_vertices)) {
             layout_trace.flags|=1;
