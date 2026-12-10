@@ -655,10 +655,10 @@ Loader::ResultStatus NCCHContainer::ReadRomFS(std::shared_ptr<RomFSReader>& romf
         if (FileUtil::GetSize(settings) <= 4 * 1024 * 1024 &&
             FileUtil::ReadFileToString(true, settings, text)) {
             if (MM3D::ModelMod::PakSelected(text)) {
-                const auto path = FileUtil::GetUserPath(FileUtil::UserPath::LoadDir) +
-                                  "mm3d-models/pak-import/romfs/";
-                if (FileUtil::Exists(path + std::string(MM3D::ModelMod::actor_path))) {
-                    romfs_file = std::make_shared<LayeredFS>(std::move(romfs_file), path, "");
+                const auto pak_path = FileUtil::GetUserPath(FileUtil::UserPath::LoadDir) +
+                                      "mm3d-models/pak-import/romfs/";
+                if (FileUtil::Exists(pak_path + std::string(MM3D::ModelMod::actor_path))) {
+                    romfs_file = std::make_shared<LayeredFS>(std::move(romfs_file), pak_path, "");
                     LOG_INFO(Service_FS, "Imported PAK player model enabled");
                 } else {
                     LOG_WARNING(Service_FS, "PAK Importer selected, but no model has been imported");
