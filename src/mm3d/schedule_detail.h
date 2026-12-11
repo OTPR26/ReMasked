@@ -2,7 +2,9 @@
 #pragma once
 #include "mm3d/native_inventory.h"
 namespace MM3D::ScheduleDetail {
-using namespace NativeInventory;
+using NativeInventory::Named;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 using Write=NativeInventory::Hook::Write;
 // Clip axis-aligned native textured panes through their world and UV matrices.
 // Geometry is supplied by Pane::BuildMatrix (original 0x15AD0C/0x15AE18).

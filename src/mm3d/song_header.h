@@ -2,7 +2,9 @@
 #pragma once
 #include "mm3d/notebook_prompt.h"
 namespace MM3D::SongHeader {
-using namespace NativeInventory;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 struct Hook {
     NotebookPrompt::Hook scratch;
     U32 source_layout=0;

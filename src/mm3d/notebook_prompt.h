@@ -6,7 +6,10 @@
 #include "mm3d/notebook_font.h"
 
 namespace MM3D::NotebookPrompt {
-using namespace NativeInventory;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Named;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 inline std::atomic<bool> enabled{true};
 inline std::atomic<float> icon_scale{1.f};
 inline GearMenu::AtomicPose pose, map_pose;

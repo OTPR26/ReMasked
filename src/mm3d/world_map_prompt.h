@@ -2,7 +2,11 @@
 #pragma once
 #include "mm3d/items_map_prompt.h"
 namespace MM3D::WorldMapPrompt {
-using namespace NativeInventory;
+using NativeInventory::AtomicButtonPose;
+using NativeInventory::ButtonPose;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Named;
+using NativeInventory::U32;
 inline AtomicButtonPose pose{0,0,.8f},native_pose;
 inline void ApplyNative(const ButtonPose& p){native_pose.x=p.x;native_pose.y=p.y;native_pose.scale=p.scale;}
 inline void Apply(const ButtonPose& p){pose.x=p.x;pose.y=p.y;pose.scale=p.scale;}
