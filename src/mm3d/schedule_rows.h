@@ -4,7 +4,10 @@
 #include "mm3d/notebook_scrollbar.h"
 
 namespace MM3D::ScheduleRows {
-using namespace NativeInventory;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Named;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 constexpr int Visible=7;
 constexpr U32 FirstSVC=0xffffd4;
 struct Patch { U32 pc,word,replacement; };

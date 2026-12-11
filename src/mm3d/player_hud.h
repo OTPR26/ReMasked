@@ -50,8 +50,8 @@ struct Hook {
             if(visibleOnly){
                 if(std::find(excluded.begin(),excluded.end(),n)!=excluded.end())continue;
                 const auto flags=m.Read(n+0xd4),alpha=m.Read(n+0x134);
-                const float opacity=alpha?std::bit_cast<float>(*alpha):1.f;
-                if((flags&&!(*flags&1))||!std::isfinite(opacity)||opacity<=0){
+                const float node_opacity=alpha?std::bit_cast<float>(*alpha):1.f;
+                if((flags&&!(*flags&1))||!std::isfinite(node_opacity)||node_opacity<=0){
                     // Hidden counters can retain old child matrices and alpha.
                     // Exclude their entire subtree, not just the hidden parent.
                     std::vector<Write> ignored;std::vector<U32> branch;

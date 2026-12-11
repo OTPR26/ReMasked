@@ -89,9 +89,9 @@ template<class M> bool Prepare(M& m,U32 panel,U32 owner,NativeInventory::Hook& h
         auto embedded=m.Read(fairy+0x20);
         if(!embedded||(*embedded&&!Pointer(*embedded,0x148))){valid=false;break;}
         const U32 anchor_node=*embedded?*embedded+8:fairy;
-        auto x=m.Read(anchor_node+0xec),flags=m.Read(fairy+0xd4);
-        if(!x||!flags||!std::isfinite(std::bit_cast<float>(*x))){valid=false;break;}
-        const float anchor=std::bit_cast<float>(*x);
+        auto anchor_x=m.Read(anchor_node+0xec),flags=m.Read(fairy+0xd4);
+        if(!anchor_x||!flags||!std::isfinite(std::bit_cast<float>(*anchor_x))){valid=false;break;}
+        const float anchor=std::bit_cast<float>(*anchor_x);
         if(anchor<base+15.f*sx||anchor>=base+305.f*sx)
             if(!helper.Stage(m,clip,fairy+0xd4,*flags&~1u)){valid=false;break;}
     }

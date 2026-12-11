@@ -8,7 +8,10 @@
 #include <string>
 #include <unordered_map>
 namespace MM3D::NotebookRows {
-using namespace NativeInventory;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Named;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 inline std::atomic<bool> enabled{true};
 constexpr U32 EnterPC=0x5ab324,ExitPC=0x5ab850,FirstSVC=0xffffd9;
 constexpr U32 SyncPC=0x5b36f4,SyncSVC=0xffffdb;
@@ -305,8 +308,8 @@ struct Hook {
                     const float alpha=std::bit_cast<float>(*bits);
                     if(!std::isfinite(alpha)||alpha<0||alpha>1)continue;
                     if(!buffer_exit)row_alpha[at]=alpha;
-                    else if(auto old=row_alpha.find(at);old!=row_alpha.end()) {
-                        if(!helper.Stage(m,writes,at,std::bit_cast<U32>(old->second)))return false;
+                    else if(auto previous_alpha=row_alpha.find(at);previous_alpha!=row_alpha.end()) {
+                        if(!helper.Stage(m,writes,at,std::bit_cast<U32>(previous_alpha->second)))return false;
                     }
                 }
             }

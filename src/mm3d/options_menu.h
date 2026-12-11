@@ -2,7 +2,10 @@
 #pragma once
 #include "mm3d/song_list.h"
 namespace MM3D::OptionsMenu {
-using namespace NativeInventory;
+using NativeInventory::AtomicButtonPose;
+using NativeInventory::LayoutNamed;
+using NativeInventory::Pointer;
+using NativeInventory::U32;
 // USA v110: Options draw and the presentation-only page switch. Selection is
 // already a native 0..7 list; omit calibration (3), retaining native edits/help/B.
 constexpr U32 DrawPC=0x5a31c0,DrawWord=0xe1a04000,DrawSVC=0xffff99;
