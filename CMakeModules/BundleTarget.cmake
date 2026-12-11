@@ -69,14 +69,15 @@ if (BUNDLE_TARGET_EXECUTE)
             execute_process(COMMAND "${windeployqt_executable}" "${executable_path}"
                 --qtpaths "${qtpaths_executable}"
                 --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw --no-translations
+                --exclude-plugins ffmpegmediaplugin --no-ffmpeg
                 --plugindir "${executable_parent_dir}/plugins"
                 RESULT_VARIABLE windeployqt_result)
             if (NOT windeployqt_result EQUAL "0")
                 message(FATAL_ERROR "windeployqt failed: ${windeployqt_result}")
             endif()
 
-            # Remove the FFmpeg multimedia plugin as we don't include FFmpeg.
-            # We want to use the Windows media plugin instead, which is also included.
+            # Use the Windows media backend. Clear any FFmpeg plugin left by
+            # an earlier deployment into this directory.
             file(REMOVE "${executable_parent_dir}/plugins/multimedia/ffmpegmediaplugin.dll")
         elseif (APPLE)
             get_filename_component(executable_name "${executable_path}" NAME_WE)
