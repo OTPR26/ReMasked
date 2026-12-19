@@ -1,6 +1,7 @@
 // Copyright 2026 MM3D presentation contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <array>
 #include "mm3d/ocarina_prompt.h"
 #include "mm3d/file_select_prompt.h"
 #include "mm3d/magic_border.h"
@@ -109,6 +110,15 @@ struct Settings {
     std::vector<WidescreenProbe::Draw> fullscreen_draws;
     float scale = 1.f;
     int android_menu_text_size = 20;
+    int android_motion_source = 1; // 0=Off, 1=Auto, 2=Device, 3=Controller
+    float android_gyro_sensitivity_x = 1.f;
+    float android_gyro_sensitivity_y = 1.f;
+    int android_gyro_deadzone = 10;
+    bool android_gyro_auto_zero = true;
+    bool android_invert_aim_x = false;
+    bool android_invert_aim_y = false;
+    std::array<float, 3> android_device_gyro_bias{0.f, 0.f, 0.f};
+    std::array<float, 3> android_controller_gyro_bias{0.f, 0.f, 0.f};
     int desktop_menu_text_size = 5;
     float opacity = .9f;
     float x = .02f, y = .02f;

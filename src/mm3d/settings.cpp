@@ -420,6 +420,23 @@ bool Settings::Load(const QString& path) {
     }
     scale = value("scale", 1, .5f, 2.f);
     android_menu_text_size = int(value("android_menu_text_size",20,0,40));
+    android_motion_source = std::clamp(object.value("android_motion_source").toInt(1), 0, 3);
+    android_gyro_sensitivity_x = value("android_gyro_sensitivity_x", 1.f, .25f, 4.f);
+    android_gyro_sensitivity_y = value("android_gyro_sensitivity_y", 1.f, .25f, 4.f);
+    android_gyro_deadzone = std::clamp(object.value("android_gyro_deadzone").toInt(10), 0, 50);
+    android_gyro_auto_zero = object.value("android_gyro_auto_zero").toBool(true);
+    android_invert_aim_x = object.value("android_invert_aim_x").toBool(false);
+    android_invert_aim_y = object.value("android_invert_aim_y").toBool(false);
+    android_device_gyro_bias = {
+        value("android_device_gyro_bias_x", 0.f, -25.f, 25.f),
+        value("android_device_gyro_bias_y", 0.f, -25.f, 25.f),
+        value("android_device_gyro_bias_z", 0.f, -25.f, 25.f),
+    };
+    android_controller_gyro_bias = {
+        value("android_controller_gyro_bias_x", 0.f, -25.f, 25.f),
+        value("android_controller_gyro_bias_y", 0.f, -25.f, 25.f),
+        value("android_controller_gyro_bias_z", 0.f, -25.f, 25.f),
+    };
     desktop_menu_text_size = int(value("desktop_menu_text_size",5,0,40));
     opacity = value("opacity", .9f, .2f, 1.f);
     x = value("x", .02f, 0.f, .75f);
@@ -433,6 +450,19 @@ bool Settings::Save(const QString& path) const {
     if (!file.open(QIODevice::WriteOnly)) return false;
     QJsonObject object{{"version", 1}, {"accurate_hle_audio",accurate_hle_audio}, {"damage_multiplier",damage_multiplier}, {"disable_heart_drops",disable_heart_drops}, {"disable_rupee_drops",disable_rupee_drops}, {"disable_fairy_drops",disable_fairy_drops}, {"disable_magic_drops",disable_magic_drops}, {"disable_ammo_pickups",disable_ammo_pickups}, {"lose_rupees_on_death",lose_rupees_on_death}, {"world_ends_on_death",world_ends_on_death}, {"advance_six_hours_on_death",advance_six_hours_on_death}, {"fast_time",fast_time}, {"double_prices",double_prices}, {"price_multiplier",price_multiplier}, {"inventory_panel_x",inventory_menu.x}, {"inventory_panel_y",inventory_menu.y}, {"inventory_panel_scale",inventory_menu.scale}, {"dialogue_scale",dialogue_scale}, {"dialogue_y",dialogue_y}, {"dialogue_background_width",dialogue_background_width}, {"dialogue_indicator_x",dialogue_indicator_x}, {"dialogue_indicator_y",dialogue_indicator_y}, {"indicator", indicator}, {"show_performance", show_performance}, {"show_startup_settings_hint", show_startup_settings_hint},
         {"scale", scale}, {"android_menu_text_size",android_menu_text_size}, {"desktop_menu_text_size",desktop_menu_text_size}, {"opacity", opacity}, {"x", x}, {"y", y},
+        {"android_motion_source", android_motion_source},
+        {"android_gyro_sensitivity_x", android_gyro_sensitivity_x},
+        {"android_gyro_sensitivity_y", android_gyro_sensitivity_y},
+        {"android_gyro_deadzone", android_gyro_deadzone},
+        {"android_gyro_auto_zero", android_gyro_auto_zero},
+        {"android_invert_aim_x", android_invert_aim_x},
+        {"android_invert_aim_y", android_invert_aim_y},
+        {"android_device_gyro_bias_x", android_device_gyro_bias[0]},
+        {"android_device_gyro_bias_y", android_device_gyro_bias[1]},
+        {"android_device_gyro_bias_z", android_device_gyro_bias[2]},
+        {"android_controller_gyro_bias_x", android_controller_gyro_bias[0]},
+        {"android_controller_gyro_bias_y", android_controller_gyro_bias[1]},
+        {"android_controller_gyro_bias_z", android_controller_gyro_bias[2]},
         {"walk_speed",walk_speed},{"climb_speed",climb_speed},{"swim_speed",swim_speed}, {"single_screen_text", single_screen_text}, {"controller_neutral_item_prompts", controller_neutral_item_prompts}, {"fix_bloom", fix_bloom}, {"disable_fog", disable_fog}, {"low_ram_mode", low_ram_mode}, {"native_120fps", native_120fps}, {"interpolation_60fps", interpolation_60fps}, {"red_potion_hearts", red_potion_hearts}, {"blue_potion_hearts", blue_potion_hearts}, {"bottled_fairy_hearts", bottled_fairy_hearts}, {"widescreen", widescreen}, {"camera_zoom_out", camera_zoom_out}, {"game_camera_fov", game_camera_fov}, {"cutscene_camera_fov", cutscene_camera_fov}, {"camera_distance",camera_distance}, {"pak_link_model",pak_link_model}, {"twilight_link_model",twilight_link_model}, {"twilight_link_master_sword",twilight_link_master_sword}, {"adult_link_model",adult_link_model}, {"dark_link_model",dark_link_model}, {"adult_link_tunic_color",adult_link_tunic_color}, {"adult_link_master_sword",adult_link_master_sword}, {"restoration_hud_scale", restoration_hud_scale}, {"minigame_hud_x",minigame_hud.x},{"minigame_hud_y",minigame_hud.y},{"minigame_hud_scale",minigame_hud.scale},{"magic_shadow_enabled",magic_border.shadow_enabled},{"magic_shadow_size",magic_border.shadow_size},{"magic_shadow_opacity",magic_border.shadow_opacity},{"magic_border_enabled",magic_border.enabled},{"magic_border_thickness",magic_border.thickness},{"magic_border_r",magic_border.color[0]},{"magic_border_g",magic_border.color[1]},{"magic_border_b",magic_border.color[2]}, {"magic_bar_y", magic_bar_y}, {"magic_bar_height", magic_bar_height}, {"dpad_y", dpad_y},
         {"minimap", minimap}, {"minimap_scale", minimap_scale}, {"minimap_opacity", minimap_opacity},
         {"minimap_right_margin", minimap_right_margin}, {"minimap_bottom_margin", minimap_bottom_margin}};

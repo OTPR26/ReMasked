@@ -816,6 +816,51 @@ class DekuiSettingsActivity : AppCompatActivity() {
             render()
         }
     }
+    private fun calibrateGyro() {
+        val data = store.read()
+        val source = data.optInt("android_motion_source", org.citra.citra_emu.utils.ReMaskedControllerMotion.SOURCE_AUTO)
+        val hasController = org.citra.citra_emu.utils.ReMaskedControllerMotion.activeControllerName() != null
+        val useController = source == org.citra.citra_emu.utils.ReMaskedControllerMotion.SOURCE_CONTROLLER ||
+            (source == org.citra.citra_emu.utils.ReMaskedControllerMotion.SOURCE_AUTO && hasController)
+        val targetLabel = if (useController) {
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.activeControllerName() ?: "Bluetooth controller"
+        } else {
+            "built-in device gyro"
+        }
+        var cancelCalibration: (() -> Unit)? = null
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Calibrate gyro")
+            .setMessage("Keep $targetLabel still…")
+            .setNegativeButton(android.R.string.cancel) { _, _ -> cancelCalibration?.invoke() }
+            .setOnCancelListener { cancelCalibration?.invoke() }
+            .show()
+        @Suppress("DEPRECATION")
+        val rotation = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            display?.rotation ?: windowManager.defaultDisplay.rotation
+        } else {
+            windowManager.defaultDisplay.rotation
+        }
+        cancelCalibration = org.citra.citra_emu.utils.ReMaskedControllerMotion.calibrate(
+            this, useController, rotation
+        ) { bias, err ->
+            if (isFinishing || isDestroyed) return@calibrate
+            if (bias != null) {
+                val prefix = if (useController) "android_controller_gyro_bias" else "android_device_gyro_bias"
+                update(
+                    "${prefix}_x" to bias[0].toDouble(),
+                    "${prefix}_y" to bias[1].toDouble(),
+                    "${prefix}_z" to bias[2].toDouble()
+                )
+                org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
+                dialog.setMessage("Calibration complete for $targetLabel.")
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)?.text = "OK"
+            } else {
+                dialog.setMessage(err ?: "Calibration failed. Keep it still and try again.")
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)?.text = "OK"
+            }
+        }
+    }
+
     private fun controls() {
         section("Game prompts")
         bool("Hide item menu button prompts","player_hud_hide_menu_prompts")
@@ -823,6 +868,37 @@ class DekuiSettingsActivity : AppCompatActivity() {
             bool("Single-screen game instructions","single_screen_text",true)
             bool("Controller neutral item prompts","controller_neutral_item_prompts",true)
         }
+        section("Motion / Gyro")
+        val motionData = store.read()
+        val motionSource = motionData.optInt(
+            "android_motion_source",
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.SOURCE_AUTO
+        ).coerceIn(0, 3)
+        info("Controller gyro", org.citra.citra_emu.utils.ReMaskedControllerMotion.statusSummary())
+        choice(
+            "Motion source",
+            listOf("Off", "Auto (Controller → Device)", "Built-in device", "Bluetooth controller"),
+            motionSource
+        ) { selected ->
+            update("android_motion_source" to selected)
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
+        }
+        number("Horizontal sensitivity", "android_gyro_sensitivity_x", 1f, 0.25f, 4f, 0.05f, resettable = true) { percent(it * 100f) }
+        number("Vertical sensitivity", "android_gyro_sensitivity_y", 1f, 0.25f, 4f, 0.05f, resettable = true) { percent(it * 100f) }
+        val deadzoneReset: () -> Float? = { if (update("android_gyro_deadzone" to 10)) 10f else null }
+        slider(
+            "Gyro deadzone",
+            motionData.optDouble("android_gyro_deadzone", 10.0).toFloat().coerceIn(0f, 50f),
+            0f, 50f, 1f, ::percent, deadzoneReset
+        ) {
+            update("android_gyro_deadzone" to it.roundToInt())
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
+        }
+        bool("Auto-zero resting drift", "android_gyro_auto_zero", true)
+        bool("Invert aim X", "android_invert_aim_x", false)
+        bool("Invert aim Y", "android_invert_aim_y", false)
+        addButton("Calibrate gyro") { calibrateGyro() }
+        note("Auto uses a paired Bluetooth or USB controller's gyro (DualSense, DS4, Switch Pro) whether handheld or docked, and falls back to this device's built-in gyro.")
         section("Controller bindings")
         val labels=listOf("A","B","X","Y","Select","Start","Home","ZL / L2: targeting","ZR / R2: shield","L / L1: item I","R / R1: item II","D-pad up","D-pad down","D-pad left","D-pad right","Left stick vertical","Left stick horizontal","Right stick vertical","Right stick horizontal","D-pad vertical axis","D-pad horizontal axis","Pictograph Box")
         fun binding(index: Int) {

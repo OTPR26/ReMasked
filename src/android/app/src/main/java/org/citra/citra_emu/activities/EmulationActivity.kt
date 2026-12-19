@@ -81,8 +81,10 @@ class EmulationActivity : AppCompatActivity() {
         if (!NativeLibrary.isRunning()) return@registerForActivityResult
         secondaryDisplayManager.updateDisplay()
         val changes = result.data
-        if (changes?.getBooleanExtra(DekuiSettingsActivity.PRESENTATION_CHANGED, false) == true)
+        if (changes?.getBooleanExtra(DekuiSettingsActivity.PRESENTATION_CHANGED, false) == true) {
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
             NativeLibrary.requestDekuiSettingsReload()
+        }
         if (changes?.getBooleanExtra(DekuiSettingsActivity.CONFIG_CHANGED, false) == true)
             NativeLibrary.reloadSettings()
         window.decorView.post {
@@ -137,6 +139,9 @@ class EmulationActivity : AppCompatActivity() {
         }.getOrNull() else null
         val lowRam = presentationJson?.optBoolean("low_ram_mode", false) ?: false
         NativeLibrary.requestLowRamMode(lowRam)
+        if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION) {
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
+        }
         val highRefresh = presentationJson?.optBoolean(org.citra.citra_emu.utils.ReMaskedHighRefresh.setting) ?: false
         val mode = if (highRefresh) org.citra.citra_emu.utils.ReMaskedHighRefresh.displayMode(this) else null
         NativeLibrary.requestHighRefresh(mode != null)
@@ -257,6 +262,10 @@ class EmulationActivity : AppCompatActivity() {
     // rotations. Here we set full screen immersive repeatedly in onResume and in
     // onWindowFocusChanged to prevent the unwanted status bar state.
     override fun onResume() {
+        if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION) {
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.syncConfig(this)
+            org.citra.citra_emu.utils.ReMaskedControllerMotion.start(this)
+        }
         if (::secondaryDisplayManager.isInitialized)
             secondaryDisplayManager.setForeground(true)
         if (reattachExistingSession && NativeLibrary.isRunning()) onEmulationReattached()
@@ -275,6 +284,7 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        org.citra.citra_emu.utils.ReMaskedControllerMotion.stop()
         dekuiLeftStickDown = false
         dekuiRightStickDown = false
         dekuiMenuChord = false
@@ -309,6 +319,7 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        org.citra.citra_emu.utils.ReMaskedControllerMotion.stop()
         EmulationLifecycleUtil.removeHook(onShutdown)
         NativeLibrary.playTimeManagerStop()
         isEmulationRunning = false

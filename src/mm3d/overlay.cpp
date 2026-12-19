@@ -89,6 +89,7 @@
 #include <imgui.h>
 #ifdef __ANDROID__
 #include <imgui_internal.h>
+#include "mm3d/android_motion.h"
 #endif
 #include <backends/imgui_impl_vulkan.h>
 #include "mm3d/cpu_interpolation.h"
@@ -139,6 +140,18 @@ void ApplyPresentationSettings(const Settings& settings) {
     BloomSampling::enabled.store(settings.fix_bloom);
     Fog::disabled.store(settings.disable_fog);
     MemoryPolicy::SetLowRamMode(settings.low_ram_mode);
+#ifdef __ANDROID__
+    AndroidMotion::ApplyConfig(settings.android_motion_source, settings.android_gyro_sensitivity_x,
+                               settings.android_gyro_sensitivity_y, settings.android_gyro_deadzone,
+                               settings.android_invert_aim_x, settings.android_invert_aim_y,
+                               settings.android_gyro_auto_zero);
+    AndroidMotion::SetManualBias(0, settings.android_device_gyro_bias[0],
+                                 settings.android_device_gyro_bias[1],
+                                 settings.android_device_gyro_bias[2]);
+    AndroidMotion::SetManualBias(1, settings.android_controller_gyro_bias[0],
+                                 settings.android_controller_gyro_bias[1],
+                                 settings.android_controller_gyro_bias[2]);
+#endif
     ClassicSaving::enabled.store(settings.classic_saving);
     ClassicDoubleTime::enabled.store(settings.classic_double_time);
     OwlSword::enabled.store(settings.sword_activate_owls);

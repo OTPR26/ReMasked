@@ -88,6 +88,9 @@
 #include "jni/id_cache.h"
 #include "jni/input_manager.h"
 #include "jni/ndk_motion.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/android_motion.h"
+#endif
 #include "multiplayer.h"
 #include "video_core/debug_utils/debug_utils.h"
 #include "video_core/gpu.h"
@@ -1757,6 +1760,55 @@ JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_requestLowRamMode
     MM3D::MemoryPolicy::SetLowRamMode(enabled == JNI_TRUE);
 #else
     (void)enabled;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_setAndroidMotionConfig(
+    JNIEnv*, jclass, jint source, jfloat sens_x, jfloat sens_y, jint deadzone_percent,
+    jboolean invert_x, jboolean invert_y, jboolean auto_zero) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidMotion::ApplyConfig(source, sens_x, sens_y, deadzone_percent,
+                                     invert_x == JNI_TRUE, invert_y == JNI_TRUE,
+                                     auto_zero == JNI_TRUE);
+#else
+    (void)source; (void)sens_x; (void)sens_y; (void)deadzone_percent;
+    (void)invert_x; (void)invert_y; (void)auto_zero;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_setAndroidMotionManualBias(
+    JNIEnv*, jclass, jint slot, jfloat bx_dps, jfloat by_dps, jfloat bz_dps) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidMotion::SetManualBias(slot, bx_dps, by_dps, bz_dps);
+#else
+    (void)slot; (void)bx_dps; (void)by_dps; (void)bz_dps;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_setControllerMotionActive(
+    JNIEnv*, jclass, jboolean active) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidMotion::SetControllerActive(active == JNI_TRUE);
+#else
+    (void)active;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_pushControllerAccel(
+    JNIEnv*, jclass, jfloat ax, jfloat ay, jfloat az) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidMotion::PushControllerAccel(ax, ay, az);
+#else
+    (void)ax; (void)ay; (void)az;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_pushControllerGyro(
+    JNIEnv*, jclass, jfloat gx_rad, jfloat gy_rad, jfloat gz_rad) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::AndroidMotion::PushControllerGyroRad(gx_rad, gy_rad, gz_rad);
+#else
+    (void)gx_rad; (void)gy_rad; (void)gz_rad;
 #endif
 }
 

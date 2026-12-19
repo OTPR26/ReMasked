@@ -901,6 +901,34 @@ object NativeLibrary {
 
     @Keep
     @JvmStatic
+    external fun setAndroidMotionConfig(
+        source: Int,
+        sensX: Float,
+        sensY: Float,
+        deadzonePercent: Int,
+        invertX: Boolean,
+        invertY: Boolean,
+        autoZero: Boolean
+    )
+
+    @Keep
+    @JvmStatic
+    external fun setAndroidMotionManualBias(slot: Int, bxDps: Float, byDps: Float, bzDps: Float)
+
+    @Keep
+    @JvmStatic
+    external fun setControllerMotionActive(active: Boolean)
+
+    @Keep
+    @JvmStatic
+    external fun pushControllerAccel(ax: Float, ay: Float, az: Float)
+
+    @Keep
+    @JvmStatic
+    external fun pushControllerGyro(gxRad: Float, gyRad: Float, gzRad: Float)
+
+    @Keep
+    @JvmStatic
     fun getUserDirectory(): String {
         val preferences: SharedPreferences =
             PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)

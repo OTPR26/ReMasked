@@ -11,6 +11,9 @@
 #include "common/logging/log.h"
 #include "common/vector_math.h"
 #include "jni/ndk_motion.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/android_motion.h"
+#endif
 
 namespace InputManager {
 
@@ -24,7 +27,7 @@ class NDKMotion final : public Input::MotionDevice {
 
     ASensorManager* sensor_manager = nullptr;
     ALooper* looper = nullptr;
-    ASensorEventQueue* event_queue;
+    ASensorEventQueue* event_queue = nullptr;
 
     // EnableSensors()/DisableSensors() can be invoked from the UI thread
     // (pauseEmulation/unPauseEmulation) or from the emulation thread (the
@@ -91,11 +94,17 @@ class NDKMotion final : public Input::MotionDevice {
     }
 
     void Destruct() {
-        ASensorManager_destroyEventQueue(sensor_manager, event_queue);
+        if (sensor_manager && event_queue) {
+            ASensorManager_destroyEventQueue(sensor_manager, event_queue);
+            event_queue = nullptr;
+        }
     }
 
     void Update() const {
         std::lock_guard lock{sensor_mutex};
+        if (!event_queue) {
+            return;
+        }
         ALooper_pollOnce(0, nullptr, nullptr, nullptr);
         ASensorEvent event{};
         std::optional<Vec3<float>> new_accel{}, new_rot{};
@@ -114,7 +123,11 @@ class NDKMotion final : public Input::MotionDevice {
         }
         if (new_rot) {
             // convert from rad/s to deg/s
-            rotation = TransformAxes(*new_rot) * 180.0f / static_cast<float>(M_PI);
+            const Vec3<float> raw_dps = TransformAxes(*new_rot) * 180.0f / static_cast<float>(M_PI);
+            rotation = raw_dps;
+#ifdef ENABLE_MM3D_PRESENTATION
+            MM3D::AndroidMotion::PushDeviceGyroDps(raw_dps);
+#endif
         }
     }
 
@@ -158,11 +171,18 @@ public:
         if (std::thread::id{} == poll_thread.get_id()) {
             Update();
         }
+#ifdef ENABLE_MM3D_PRESENTATION
+        return MM3D::AndroidMotion::SelectStatus(acceleration.load());
+#else
         return {acceleration, rotation};
+#endif
     }
 
     void EnableSensors() {
         std::lock_guard lock{sensor_mutex};
+        if (!sensor_manager || !event_queue) {
+            return;
+        }
         const auto init_sensor = [this](int sensor_type) {
             ASensorRef sensor = ASensorManager_getDefaultSensor(sensor_manager, sensor_type);
             if (!sensor) {
@@ -183,6 +203,9 @@ public:
 
     void DisableSensors() {
         std::lock_guard lock{sensor_mutex};
+        if (!sensor_manager || !event_queue) {
+            return;
+        }
         const auto disable_sensor = [this](int sensor_type) {
             ASensorRef sensor = ASensorManager_getDefaultSensor(sensor_manager, sensor_type);
             if (!sensor) {
