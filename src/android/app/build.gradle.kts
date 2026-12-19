@@ -131,6 +131,7 @@ android {
                         "-DENABLE_MM3D_GAME_FOLDER=OFF",
                         "-DENABLE_BUILTIN_KEYBLOB=OFF",
                         "-DENABLE_VULKAN=ON",
+                        "-DENABLE_OPENGL=OFF",
                         "-DENABLE_TESTS=OFF",
                         "-DQt6_DIR=${file("$dekuiQtRoot/lib/cmake/Qt6").absolutePath}",
                         "-DQT_HOST_PATH=${file(dekuiQtHost!!).absolutePath}",
