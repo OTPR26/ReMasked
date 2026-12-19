@@ -87,6 +87,10 @@
 #ifdef ENABLE_DISCORD_RPC
 #include "citra_qt/discord.h"
 #endif
+#ifdef ENABLE_REMASKED_DISCORD
+#include "citra_qt/remasked_discord.h"
+#include "citra_qt/dekui_import.h"
+#endif
 #include "citra_qt/dumping/dumping_dialog.h"
 #include "citra_qt/game_list.h"
 #include "citra_qt/hotkeys.h"
@@ -451,7 +455,11 @@ GMainWindow::GMainWindow(Core::System& system_)
     default_theme_paths = QIcon::themeSearchPaths();
     UpdateUITheme();
 
-#ifdef ENABLE_DISCORD_RPC
+#ifdef ENABLE_REMASKED_DISCORD
+    remasked_discord = std::make_unique<DiscordRPC::ReMasked>(
+        [] { return MM3D::DesktopImport::NativeSettingsPath(); });
+#endif
+#if defined(ENABLE_DISCORD_RPC) && !defined(ENABLE_REMASKED_DISCORD)
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     discord_rpc->Update(false);
 #endif
@@ -1862,6 +1870,9 @@ bool GMainWindow::LoadROM(const QString& filename) {
 
 #ifdef ENABLE_MM3D_GAME_FOLDER
 void GMainWindow::ShowDesktopLauncher() {
+#ifdef ENABLE_REMASKED_DISCORD
+    remasked_discord->Update(false);
+#endif
     game_list->hide();
     game_list_placeholder->hide();
     desktop_launcher->setEnabled(true);
@@ -1873,6 +1884,9 @@ void GMainWindow::StartDesktopGame() {
     if (desktop_launching || emulation_running)
         return;
     const QScopedValueRollback<bool> launching(desktop_launching, true);
+#ifdef ENABLE_REMASKED_DISCORD
+    remasked_discord->Starting();
+#endif
     desktop_launcher->setEnabled(false);
     auto error = MM3D::GameFolder::Prepare();
     if (error.isEmpty())
@@ -2124,7 +2138,7 @@ void GMainWindow::ShutdownGame() {
 
     AllowOSSleep();
 
-#ifdef ENABLE_DISCORD_RPC
+#if defined(ENABLE_DISCORD_RPC) && !defined(ENABLE_REMASKED_DISCORD)
     discord_rpc->Pause();
 #endif
 
@@ -2157,7 +2171,7 @@ void GMainWindow::ShutdownGame() {
 
     OnCloseMovie();
 
-#ifdef ENABLE_DISCORD_RPC
+#if defined(ENABLE_DISCORD_RPC) && !defined(ENABLE_REMASKED_DISCORD)
     discord_rpc->Update(false);
 #endif
 #ifdef __unix__
@@ -3097,6 +3111,9 @@ void GMainWindow::OnMenuRecentFile() {
 }
 
 void GMainWindow::OnResumeGame(bool first_start) {
+#ifdef ENABLE_REMASKED_DISCORD
+    remasked_discord->Update(true);
+#endif
     qt_cameras->ResumeCameras();
 
     PreventOSSleep();
@@ -3114,7 +3131,7 @@ void GMainWindow::OnResumeGame(bool first_start) {
     play_time_manager->Start();
 
     if (first_start) {
-#ifdef ENABLE_DISCORD_RPC
+#if defined(ENABLE_DISCORD_RPC) && !defined(ENABLE_REMASKED_DISCORD)
         discord_rpc->Update(true);
 #endif
     }
@@ -3136,6 +3153,9 @@ void GMainWindow::OnRestartGame() {
 }
 
 void GMainWindow::OnPauseGame() {
+#ifdef ENABLE_REMASKED_DISCORD
+    remasked_discord->Pause();
+#endif
     system.frame_limiter.SetFrameAdvancing(true);
     qt_cameras->PauseCameras();
 
@@ -4965,11 +4985,16 @@ void GMainWindow::RetranslateStatusBar() {
 
 #ifdef ENABLE_DISCORD_RPC
 void GMainWindow::SetDiscordEnabled([[maybe_unused]] bool state) {
+#ifdef ENABLE_REMASKED_DISCORD
+    // Dedicated ReMasked builds never initialize the upstream application identity.
+    discord_rpc = std::make_unique<DiscordRPC::NullImpl>();
+#else
     if (state) {
         discord_rpc = std::make_unique<DiscordRPC::DiscordImpl>(system);
     } else {
         discord_rpc = std::make_unique<DiscordRPC::NullImpl>();
     }
+#endif
 }
 #endif
 

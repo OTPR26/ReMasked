@@ -2,6 +2,9 @@
 #include "mm3d/desktop_motion.h"
 #endif
 #include "mm3d/tunic_color.h"
+#ifdef ENABLE_REMASKED_DISCORD
+#include "mm3d/presence_settings.h"
+#endif
 // Copyright 2026 MM3D presentation contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <algorithm>
@@ -1577,6 +1580,26 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             if(begin_page("Data")) {
                 if(ImGui::Button("iCloud Drive settings"))AndroidMenu::Request(AndroidMenu::CloudSaves);
                 ImGui::TextWrapped("Save sync runs when the game has stopped.");
+                end_page();
+            }
+#endif
+#ifdef ENABLE_REMASKED_DISCORD
+            if(begin_page("Discord Rich Presence")) {
+                auto options = PresenceSettings::Get();
+                bool changed = false;
+                constexpr const char* labels[]{"Enable Rich Presence", "Show location",
+                    "Show three-day cycle and game time", "Show hearts and rupees",
+                    "Show real session time"};
+                for (unsigned i = 0; i < options.flags.size(); ++i)
+                    changed |= AndroidMenuStyle::Checkbox(labels[i], &options.flags[i]);
+                AndroidMenuStyle::Label("Discord Application ID");
+                changed |= ImGui::InputText("##discord_application_id", options.application_id.data(),
+                    options.application_id.size(), ImGuiInputTextFlags_CharsDecimal);
+                if (changed) PresenceSettings::Request(options);
+                help_text("Create an application named Majora ReMasked in the Discord Developer Portal. "
+                    "Enter its numeric Application ID; no token or Client Secret is needed. "
+                    "Changes apply automatically. Hearts and rupees use the main image tooltip. "
+                    "Unsupported game layouts use simplified presence.");
                 end_page();
             }
 #endif
