@@ -1,5 +1,6 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/interpolation_performance.h"
+#include "mm3d/memory_policy.h"
 #endif
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
@@ -400,8 +401,18 @@ void Handle::Create(u32 width, u32 height, u32 levels, TextureType type, vk::For
     if (!blocks || !blocks->Create(unsafe_image_info, unsafe_image, place)) {
         VkResult result = vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &alloc_info,
                                          &unsafe_image, &allocation, nullptr);
+        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) [[unlikely]] {
+            LOG_WARNING(Render_Vulkan,
+                        "VMA budget-capped image allocation failed ({}x{}), retrying without budget cap",
+                        width, height);
+            VmaAllocationCreateInfo fallback_info = alloc_info;
+            fallback_info.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+            result = vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &fallback_info,
+                                    &unsafe_image, &allocation, nullptr);
+        }
         if (result != VK_SUCCESS) [[unlikely]] {
-            LOG_CRITICAL(Render_Vulkan, "Failed allocating image with error {}", result);
+            LOG_CRITICAL(Render_Vulkan, "Failed allocating image ({}x{}) with error {}",
+                         width, height, result);
             UNREACHABLE();
         }
     }
@@ -478,7 +489,12 @@ TextureRuntime::TextureRuntime(const Instance& instance, Scheduler& scheduler,
                                u32 num_swapchain_images_)
     : instance{instance}, scheduler{scheduler}, renderpass_cache{renderpass_cache},
       blit_helper{instance, scheduler, renderpass_cache, update_queue},
-      upload_buffer{instance, scheduler, vk::BufferUsageFlagBits::eTransferSrc, UPLOAD_BUFFER_SIZE,
+      upload_buffer{instance, scheduler, vk::BufferUsageFlagBits::eTransferSrc,
+#ifdef ENABLE_MM3D_PRESENTATION
+                    MM3D::MemoryPolicy::UploadBufferBytes(),
+#else
+                    UPLOAD_BUFFER_SIZE,
+#endif
                     BufferType::Upload},
       download_buffer{instance, scheduler,
                       vk::BufferUsageFlagBits::eTransferDst |

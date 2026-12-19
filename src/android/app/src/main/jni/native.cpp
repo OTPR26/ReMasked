@@ -3,6 +3,7 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/simple_cheats.h"
 #include "mm3d/high_refresh.h"
+#include "mm3d/memory_policy.h"
 #endif
 // Copyright 2019-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -1749,6 +1750,14 @@ JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_NativeLibrary_dekuiTextur
     const jlong hashes[]={static_cast<jlong>(Common::CityHash64(reinterpret_cast<const char*>(raw.data()),raw.size())),
                           static_cast<jlong>(Common::CityHash64(reinterpret_cast<const char*>(linear.data()),linear.size()))};
     auto result=env->NewLongArray(2);env->SetLongArrayRegion(result,0,2,hashes);return result;
+}
+
+void Java_org_citra_citra_1emu_NativeLibrary_requestLowRamMode(JNIEnv*, jclass, jboolean enabled) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::MemoryPolicy::SetLowRamMode(enabled == JNI_TRUE);
+#else
+    (void)enabled;
+#endif
 }
 
 } // extern "C"

@@ -18,6 +18,9 @@
 #include "video_core/renderer_vulkan/vk_image_memory.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/memory_policy.h"
+#endif
 
 #include <vk_mem_alloc.h>
 
@@ -839,6 +842,9 @@ void Instance::CreateAllocator() {
     const VmaAllocatorCreateInfo allocator_info = {
         .physicalDevice = physical_device,
         .device = GetDevice(),
+#ifdef ENABLE_MM3D_PRESENTATION
+        .preferredLargeHeapBlockSize = MM3D::MemoryPolicy::VmaLargeHeapBlockBytes(),
+#endif
         .pVulkanFunctions = &functions,
         .instance = GetInstance(),
         .vulkanApiVersion = TargetVulkanApiVersion,

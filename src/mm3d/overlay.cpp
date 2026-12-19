@@ -51,6 +51,7 @@
 #include "mm3d/texture_picker.h"
 #include "mm3d/overlay.h"
 #include "mm3d/bloom_sampling.h"
+#include "mm3d/memory_policy.h"
 #include "mm3d/fog.h"
 #include "mm3d/bottle_healing.h"
 #include "mm3d/player_settings.h"
@@ -137,6 +138,7 @@ void ApplyPresentationSettings(const Settings& settings) {
     SingleScreenText::neutral_enabled.store(settings.controller_neutral_item_prompts);
     BloomSampling::enabled.store(settings.fix_bloom);
     Fog::disabled.store(settings.disable_fog);
+    MemoryPolicy::SetLowRamMode(settings.low_ram_mode);
     ClassicSaving::enabled.store(settings.classic_saving);
     ClassicDoubleTime::enabled.store(settings.classic_double_time);
     OwlSword::enabled.store(settings.sword_activate_owls);
@@ -160,6 +162,7 @@ void ApplyPresentationSettings(const Settings& settings) {
     DeathPenalties::advance_six_hours.store(settings.advance_six_hours_on_death);
     FastTime::enabled.store(settings.fast_time);
     InventoryMenu::Apply(settings.inventory_menu);
+    PauseCapture::enabled.store(MemoryPolicy::AllowHighResPause(settings.inventory_menu.high_res_pause));
     NativeNotebook::Apply(settings.notebook_live);
     NativeFileSelect::Apply(settings.file_select);
     OcarinaPrompt::Apply(settings.ocarina_prompt);

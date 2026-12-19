@@ -132,10 +132,12 @@ class EmulationActivity : AppCompatActivity() {
         reattachExistingSession = NativeLibrary.isRunning()
         requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val highRefresh = org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION && runCatching {
+        val presentationJson = if (org.citra.citra_emu.BuildConfig.DEKUI_PRESENTATION) runCatching {
             org.citra.citra_emu.utils.DekuiPresentationStore(this).read()
-                .optBoolean(org.citra.citra_emu.utils.ReMaskedHighRefresh.setting)
-        }.getOrDefault(false)
+        }.getOrNull() else null
+        val lowRam = presentationJson?.optBoolean("low_ram_mode", false) ?: false
+        NativeLibrary.requestLowRamMode(lowRam)
+        val highRefresh = presentationJson?.optBoolean(org.citra.citra_emu.utils.ReMaskedHighRefresh.setting) ?: false
         val mode = if (highRefresh) org.citra.citra_emu.utils.ReMaskedHighRefresh.displayMode(this) else null
         NativeLibrary.requestHighRefresh(mode != null)
         if (mode != null) {

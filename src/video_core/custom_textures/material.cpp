@@ -9,6 +9,7 @@
 #include "video_core/custom_textures/material.h"
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/dpad_cross_atlas.h"
+#include "mm3d/memory_policy.h"
 #include "mm3d/tunic_color.h"
 #include "mm3d/sword_icon.h"
 #endif
@@ -92,6 +93,12 @@ void CustomTexture::LoadPNG(std::span<const u8> input, bool flip_png) {
     if (flip_png) {
         Common::FlipRGBA8Texture(data, width, height);
     }
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (const u32 max_dim = MM3D::MemoryPolicy::MaxCustomTextureDimension();
+        max_dim > 0 && (width > max_dim || height > max_dim)) {
+        MM3D::MemoryPolicy::DownscaleRgba8ToMaxDimension(data, width, height, max_dim);
+    }
+#endif
     format = CustomPixelFormat::RGBA8;
 #ifdef ENABLE_MM3D_PRESENTATION
     if (type == MapType::Color && std::ranges::any_of(hashes, MM3D::DpadCrossAtlas::IsHudAtlas)) {

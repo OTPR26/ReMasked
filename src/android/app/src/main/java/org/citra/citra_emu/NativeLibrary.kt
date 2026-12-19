@@ -897,6 +897,10 @@ object NativeLibrary {
 
     @Keep
     @JvmStatic
+    external fun requestLowRamMode(enabled: Boolean)
+
+    @Keep
+    @JvmStatic
     fun getUserDirectory(): String {
         val preferences: SharedPreferences =
             PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)

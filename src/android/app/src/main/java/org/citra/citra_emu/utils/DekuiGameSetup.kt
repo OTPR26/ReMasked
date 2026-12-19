@@ -54,13 +54,40 @@ object DekuiGameSetup {
             require(String(read(0x100,4), Charsets.US_ASCII) == "NCSD") { "Select a decrypted .cci or .3ds game" }
             val base = u32(0x120) * 512
             val length = u32(0x124) * 512
-            require(base >= 512 && length == expected.getLong("main_partition_bytes")) { "Unsupported game revision" }
-            require(String(read(base + 0x100,4), Charsets.US_ASCII) == "NCCH") { "Invalid game partition" }
-            require(read(base + 0x18f,1)[0].toInt() and 4 != 0) { "The selected game must be decrypted" }
+            require(base >= 512 && length >= 0x400 && base + length <= stream.length()) { "Invalid or truncated game partition" }
+            require(String(read(base + 0x100,4), Charsets.US_ASCII) == "NCCH") { "Invalid game partition (missing NCCH header)" }
             val id = ByteBuffer.wrap(read(base + 0x118, 8)).order(ByteOrder.LITTLE_ENDIAN).long
-            require(id == expected.getString("program_id").toLong(16)) { "Select a decrypted $revision cartridge dump" }
+            val expectedId = expected.getString("program_id").toLong(16)
+            if (id != expectedId) {
+                val detected = when (id) {
+                    0x0004000000125500L -> "Majora's Mask 3D USA"
+                    0x0004000000125600L -> "Majora's Mask 3D EUR"
+                    0x00040000000C5500L -> "Majora's Mask 3D JPN"
+                    else -> "Title ID %016X".format(id)
+                }
+                error("Found $detected — select a decrypted $revision cartridge dump")
+            }
+            val flags7 = read(base + 0x18f, 1)[0].toInt() and 0xff
+            require((flags7 and 4) != 0) {
+                "This dump is still encrypted (NCCH encryption flag is set). Decrypt it on your 3DS with GodMode9 or a desktop decryptor with 7.x keys."
+            }
+            val romfsOffset = u32(base + 0x1b0) * 512
+            val romfsTotal = u32(base + 0x1b4) * 512
+            if (romfsOffset >= 0x200 && romfsTotal >= 0x1000 && romfsOffset + 4 <= length) {
+                val ivfc = String(read(base + romfsOffset, 4), Charsets.US_ASCII)
+                require(ivfc == "IVFC") {
+                    "Partition 0 is still encrypted (RomFS IVFC header is unreadable — common with Android decryptors missing 7.x keys). Decrypt on your 3DS with GodMode9 or a desktop 7.x decryptor."
+                }
+            }
             val remaster = ByteBuffer.wrap(read(base + 0x20e, 2)).order(ByteOrder.LITTLE_ENDIAN).short.toInt()
-            require(remaster == expected.getInt("remaster_version")) { "Unsupported game revision" }
+            val expectedRemaster = expected.getInt("remaster_version")
+            require(remaster == expectedRemaster) {
+                if (remaster == 0) "Found $revision base version (Rev 0) — decrypted $revision (1.1) is required."
+                else "Unsupported game revision (found remaster $remaster, expected $expectedRemaster for $revision)."
+            }
+            require(length == expected.getLong("main_partition_bytes")) {
+                "Unsupported $revision partition size ($length bytes; expected ${expected.getLong("main_partition_bytes")} bytes). Use a clean unmodified dump."
+            }
             val digest = MessageDigest.getInstance("SHA-256")
             var offset = 0L
             while (offset < length) {
@@ -68,7 +95,9 @@ object DekuiGameSetup {
                 digest.update(bytes); offset += bytes.size
             }
             require(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } ==
-                expected.getString("main_partition_sha256")) { "Unsupported game: select the decrypted $revision version" }
+                expected.getString("main_partition_sha256")) {
+                "Decrypted $revision dump appears modified or corrupted (SHA-256 mismatch). Use a clean, unmodified decrypted dump."
+            }
             val start = base + u32(base + 0x1b0) * 512 + 0x1000
             val romfsLength = u32(base + 0x1b4) * 512 - 0x1000
             fun rr(at: Long, count: Int): ByteArray {

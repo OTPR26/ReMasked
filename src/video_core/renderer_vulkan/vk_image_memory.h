@@ -76,6 +76,8 @@ private:
     void Work();
 
     const Instance& instance;
+    VkDeviceSize block_size{64ull << 20};
+    VkDeviceSize headroom{32ull << 20};
     u32 memory_type{};
     bool usable{};
 

@@ -41,6 +41,7 @@
 #include "mm3d/splash_interpolation.h"
 #include "mm3d/input_latency.h"
 #include "mm3d/interpolation_performance.h"
+#include "mm3d/memory_policy.h"
 #include "mm3d/screen_shrink.h"
 #include "mm3d/link_pose_capture.h"
 #include "mm3d/bloom_sampling.h"
@@ -105,7 +106,13 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       pipeline_cache{instance, scheduler, renderpass_cache, update_queue},
       runtime{instance, scheduler, renderpass_cache, update_queue, image_count},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
-      stream_buffer{instance, scheduler, BUFFER_USAGE, STREAM_BUFFER_SIZE},
+      stream_buffer{instance, scheduler, BUFFER_USAGE,
+#ifdef ENABLE_MM3D_PRESENTATION
+                    MM3D::MemoryPolicy::StreamBufferBytes()
+#else
+                    STREAM_BUFFER_SIZE
+#endif
+      },
       uniform_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformBuffer,
                      UNIFORM_BUFFER_SIZE},
       texture_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformTexelBuffer,
@@ -4712,6 +4719,11 @@ void RasterizerVulkan::ResetPause() {
 }
 void RasterizerVulkan::CapturePause(u32 address,unsigned eye) {
     if(eye>1)return;
+    if(!MM3D::PauseCapture::enabled.load(std::memory_order_relaxed) ||
+       MM3D::MemoryPolicy::LowRamMode()) {
+        if(eye==0) { ResetPause(); scheduler.Finish(); pause_images={}; }
+        return;
+    }
     if(eye==0) {
         ResetPause();
         // Retire the previous frozen images only after all queued draws finish.
@@ -4726,7 +4738,9 @@ void RasterizerVulkan::CapturePause(u32 address,unsigned eye) {
     const auto scale=source.GetResScale();
     const u32 width = 240 * scale.Steps() / Common::ResolutionScale::STEPS;
     const u32 height = 400 * scale.Steps() / Common::ResolutionScale::STEPS;
-    if (scale.IsNative() || source.IsCustom() || rect.GetWidth() != width || rect.GetHeight() != height) return;
+    const u32 max_dim = instance.MaxImageDimension2D();
+    if (scale.IsNative() || source.IsCustom() || rect.GetWidth() != width ||
+        rect.GetHeight() != height || width > max_dim || height > max_dim) return;
     params.addr=0;params.res_scale=scale;params.UpdateParams();
     auto image=std::make_unique<Surface>(runtime,params);
     const VideoCore::TextureCopy copy{

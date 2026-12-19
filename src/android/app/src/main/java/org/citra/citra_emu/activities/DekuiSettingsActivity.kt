@@ -120,6 +120,28 @@ class DekuiSettingsActivity : AppCompatActivity() {
     private val pakPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri->
         if(uri!=null)generateMod(pak=uri)
     }
+    private val translationPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri->
+        if(uri!=null)importTranslation(uri)
+    }
+    private fun importTranslation(uri:android.net.Uri) {
+        val dialog = android.app.AlertDialog.Builder(this).setMessage("Importing translation pack…")
+            .setCancelable(false).show()
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { DekuiTranslationSetup.importZip(this@DekuiSettingsActivity, uri) } }
+            dialog.dismiss()
+            if (isFinishing || isDestroyed) return@launch
+            result.onSuccess { summary ->
+                val message = buildString {
+                    append("Installed ${summary.packName} (${summary.copiedFiles} files).")
+                    if (summary.skippedProtected > 0) {
+                        append(" ${summary.skippedProtected} ReMasked HUD layout(s) preserved.")
+                    }
+                }
+                Toast.makeText(this@DekuiSettingsActivity, message, Toast.LENGTH_LONG).show()
+                render()
+            }.onFailure { error(it) }
+        }
+    }
     @Suppress("DEPRECATION")
     private fun generateMod(dark:Boolean=false,twilight:Boolean=false,pak:android.net.Uri?=null) {
         if(generatingMod)return
@@ -552,6 +574,21 @@ class DekuiSettingsActivity : AppCompatActivity() {
                     setResult(RESULT_OK, Intent().putExtra(GAME_ACTION, CHOOSE_ROM))
                     finish()
                 }
+                section("Custom translation pack")
+                info("Translation pack", DekuiTranslationSetup.description(this))
+                if (!inGame) {
+                    addButton("Import translation pack (.zip)") {
+                        translationPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                    }
+                    if (DekuiTranslationSetup.hasInstalled(this)) {
+                        addButton("Remove translation pack") {
+                            DekuiTranslationSetup.remove(this)
+                            Toast.makeText(this, "Translation pack removed.", Toast.LENGTH_SHORT).show()
+                            render()
+                        }
+                    }
+                }
+                note("Imports RomFS fan translations (.zip containing romfs/ or message/, font/) into a dedicated layer that preserves ReMasked's single-screen HUD layouts and survives app updates.")
             }
         }
         setContentView(root)
@@ -699,6 +736,9 @@ class DekuiSettingsActivity : AppCompatActivity() {
         }
         nativeBool(getString(R.string.use_disk_shader_cache), BooleanSetting.DISK_SHADER_CACHE)
         bool("Fix bloom", "fix_bloom", true)
+        bool("High-resolution pause background", "inventory_high_res_pause", true)
+        bool("Low-RAM mode (3–4 GB devices)", "low_ram_mode", false)
+        note("Low-RAM mode shrinks Vulkan staging memory, caps oversized custom textures at 2048 px, and uses the lightweight pause background. Applies on next launch.")
         nativeBool("VSync", BooleanSetting.VSYNC)
         if (!interpolation) nativeBool("Hardware shaders", BooleanSetting.HW_SHADER)
         nativeBool("Async shader compilation", BooleanSetting.ASYNC_SHADERS)

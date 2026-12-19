@@ -23,6 +23,7 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/model_mod.h"
 #include "mm3d/sword_icon.h"
+#include "mm3d/translation_pack.h"
 #include "core/frontend/image_interface.h"
 #endif
 
@@ -705,6 +706,13 @@ Loader::ResultStatus NCCHContainer::ReadRomFS(std::shared_ptr<RomFSReader>& romf
                     LOG_WARNING(Service_FS, "{} selected, but the converted model is missing",model_name);
                 }
             }
+        }
+        const auto load_dir = FileUtil::GetUserPath(FileUtil::UserPath::LoadDir);
+        if (!is_proto && use_layered_fs && MM3D::TranslationPack::HasActiveFiles(load_dir)) {
+            const auto translation_path =
+                load_dir + std::string(MM3D::TranslationPack::kActiveSubdir);
+            romfs_file = std::make_shared<LayeredFS>(std::move(romfs_file), translation_path, "");
+            LOG_INFO(Service_FS, "Custom fan translation pack enabled: {}", translation_path);
         }
     }
 #endif
