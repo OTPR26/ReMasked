@@ -82,6 +82,12 @@ endif()
 
 target_link_libraries(citra_meta PRIVATE citra_cli citra_common fmt)
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_MM3D_GAME_FOLDER AND ENABLE_QT)
+    # Keep static LibreSSL private. Qt's OpenSSL-backed QCryptographicHash must
+    # resolve EVP calls in its own libcrypto, including during ROM validation.
+    target_link_options(citra_meta PRIVATE "LINKER:--exclude-libs=libcrypto.a:libssl.a")
+endif()
+
 if (ENABLE_QT)
     target_link_libraries(citra_meta PRIVATE citra_qt)
     target_link_libraries(citra_meta PRIVATE Boost::boost Qt6::Widgets)

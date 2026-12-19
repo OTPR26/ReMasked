@@ -45,6 +45,10 @@
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QTimer>
+#ifdef ENABLE_REMASKED_DISCORD
+#include <QLineEdit>
+#include "citra_qt/remasked_discord.h"
+#endif
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include "citra_qt/dekui_frontend.h"
@@ -1199,7 +1203,53 @@ class SettingsDialog final : public QDialog {
                  QStringLiteral("disable_low_health_beep"));
             Bool(QStringLiteral("Disable Tatl reminders"),
                  QStringLiteral("disable_tatl_reminders"));
-        } else if (page == QStringLiteral("Cheats"))
+        }
+#ifdef ENABLE_REMASKED_DISCORD
+        else if (page == QStringLiteral("Discord Rich Presence")) {
+            const auto section = QStringLiteral("DiscordRichPresence");
+            NativeBool(QStringLiteral("Enable Rich Presence"), section,
+                       QStringLiteral("enabled"), false);
+            NativeBool(QStringLiteral("Show location"), section, QStringLiteral("location"), true);
+            NativeBool(QStringLiteral("Show three-day cycle and game time"), section,
+                       QStringLiteral("cycle"), true);
+            NativeBool(QStringLiteral("Show hearts and rupees"), section,
+                       QStringLiteral("statistics"), true);
+            NativeBool(QStringLiteral("Show real session time"), section,
+                       QStringLiteral("session"), true);
+            box->addWidget(new QLabel(QStringLiteral("Discord Application ID")));
+            auto* id = new QLineEdit;
+            id->setStyleSheet(QStringLiteral("QLineEdit{color:#eee;background:#291c38;border:0;"
+                "border-radius:5px;padding:10px;min-height:24px;}"
+                "QLineEdit:focus{background:#3d1468;color:#d9b5ff;}"));
+            id->setMaxLength(20);
+            id->setAccessibleName(QStringLiteral("Discord Application ID"));
+            id->setPlaceholderText(QStringLiteral("Application ID from the Developer Portal"));
+            QSettings settings(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
+            id->setText(settings.value(section + QStringLiteral("/application_id")).toString());
+            box->addWidget(id);
+            auto* status = new QLabel;
+            status->setWordWrap(true);
+            box->addWidget(status);
+            const auto validate = [id, status] {
+                const bool valid = DiscordRPC::ValidApplicationId(id->text().trimmed());
+                status->setText(valid ? QStringLiteral("Changes apply automatically.")
+                                     : QStringLiteral("Enter a valid numeric Application ID to connect."));
+                return valid;
+            };
+            validate();
+            connect(id, &QLineEdit::textChanged, this, [validate](const QString&) { validate(); });
+            connect(id, &QLineEdit::editingFinished, this, [id, validate, section] {
+                validate();
+                QSettings out(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
+                out.setValue(section + QStringLiteral("/application_id"), id->text().trimmed());
+                out.sync();
+            });
+            Note(box, QStringLiteral("Create an application named Majora ReMasked in the Discord "
+                "Developer Portal. No token or Client Secret is needed. Hearts and rupees appear "
+                "in the main image tooltip. Unsupported game layouts use a simplified presence."));
+        }
+#endif
+        else if (page == QStringLiteral("Cheats"))
             Note(box,
                  QStringLiteral(
                      "Cheats require a loaded save. During gameplay, use the Cheats page in this "
@@ -1246,6 +1296,9 @@ public:
                  QStringLiteral("Graphics"), QStringLiteral("Audio"), QStringLiteral("HUD"),
                  QStringLiteral("Difficulty"), QStringLiteral("Restoration Fixes"),
                  QStringLiteral("Quality of life"), QStringLiteral("Models"), QStringLiteral("About"),
+#ifdef ENABLE_REMASKED_DISCORD
+                 QStringLiteral("Discord Rich Presence"),
+#endif
 #ifdef Q_OS_MACOS
                  QStringLiteral("Data"),
 #endif

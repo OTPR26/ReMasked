@@ -357,6 +357,15 @@ target_compile_definitions(citra_qt PRIVATE
     -DQT_NO_CAST_TO_ASCII
 )
 
+if (ENABLE_REMASKED_DISCORD)
+    target_sources(citra_qt PRIVATE remasked_discord.cpp remasked_discord.h)
+    target_link_libraries(citra_qt PRIVATE Qt6::Network)
+    add_executable(remasked_discord_tests remasked_discord_tests.cpp remasked_discord.cpp)
+    target_link_libraries(remasked_discord_tests PRIVATE Qt6::Core Qt6::Network)
+    add_test(NAME remasked_discord COMMAND remasked_discord_tests)
+    set_tests_properties(remasked_discord PROPERTIES TIMEOUT 60)
+endif()
+
 if (ENABLE_DISCORD_RPC)
     target_sources(citra_qt PUBLIC
         discord_impl.cpp

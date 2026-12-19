@@ -23,6 +23,7 @@ def package(appimage, output):
         root=Path(tmp)/'Majora-ReMasked';root.mkdir()
         shutil.copy2(appimage,root/'Majora-ReMasked.AppImage');(root/'Majora-ReMasked.AppImage').chmod(0o755)
         shutil.copy2(ROOT/'resources/mm3d/release-docs/README.md',root/'README.md')
+        shutil.copy2(ROOT/'docs/discord-rich-presence.md',root/'DISCORD.md')
         for name in ('CHANGELOG.md','CREDITS.md','KNOWN_ISSUES.md', 'INSTALL.md'):
             shutil.copy2(ROOT/'resources/mm3d/release-docs'/name, root/name)
         scripts=root/'tools/mm3d';scripts.mkdir(parents=True)
