@@ -76,6 +76,21 @@ void RenderManager::SwapReplayState() {
     std::swap(shadow_rendering, replay_shadow_rendering);
     std::swap(pass, replay_pass);
     std::swap(num_draws, replay_num_draws);
+    std::swap(pass_target, replay_pass_target);
+    std::swap(pass_draws, replay_pass_draws);
+    std::swap(pass_depth, replay_pass_depth);
+    std::swap(pass_depth_index, replay_pass_depth_index);
+    std::swap(pass_held, replay_pass_held);
+    std::swap(pass_without_depth_store, replay_pass_without_depth_store);
+    std::swap(pass_depth_read, replay_pass_depth_read);
+    std::swap(pass_depth_addr, replay_pass_depth_addr);
+    std::swap(pass_loaded_dropped, replay_pass_loaded_dropped);
+    std::swap(pass_goes_on, replay_pass_goes_on);
+    std::swap(pass_ends_because, replay_pass_ends_because);
+    std::swap(pass_key, replay_pass_key);
+    std::swap(pass_reads, replay_pass_reads);
+    std::swap(pass_reads_known, replay_pass_reads_known);
+    std::swap(pass_suspendable, replay_pass_suspendable);
 }
 
 RenderManager::ReplayScope::ReplayScope(RenderManager& manager_, bool eligible) {
@@ -463,7 +478,7 @@ void RenderManager::BeginPass(const RenderPass& new_pass) {
                  new_pass.render_area.offset.x, new_pass.render_area.offset.y,
                  new_pass.do_clear ? 1 : 0, next_target.loads);
     }
-    if (suspended.active && suspended.for_depth &&
+    if (!scheduler.CapturingReplay() && suspended.active && suspended.for_depth &&
         (next_without_depth_store ||
          (next_suspendable && suspend_policy.ComesBackTo(next_key, passes_begun)))) {
         // A pass that was put aside only to leave open whether its depth is stored gives way
@@ -474,7 +489,8 @@ void RenderManager::BeginPass(const RenderPass& new_pass) {
     // (EndPass), when more is known of what follows it, for a pass whose depth may be left
     // unstored; and it can be put aside for passes on other targets (SuspendedPass). Not
     // while another pass is put aside: that one's commands are what is held then.
-    const bool can_hold = !scheduler.IsHolding() && !scheduler.HasHeld();
+    const bool can_hold =
+        !scheduler.CapturingReplay() && !scheduler.IsHolding() && !scheduler.HasHeld();
     pass_suspendable = next_suspendable && can_hold;
     pass_held = (next_without_depth_store || pass_suspendable) && can_hold;
     if (pass_held) {
@@ -563,7 +579,13 @@ void RenderManager::RecordColorInputBarrier() {
 }
 
 void RenderManager::EndRendering() {
-    if (!scheduler.CapturingReplay() && !scheduler.DrainingReplay()) scheduler.FlushReplay();
+    if (scheduler.CapturingReplay()) {
+        // Replay capture has its own swapped render-pass state and must never touch the
+        // native lane's suspended pass, deferred clears, or pass-suspension policy.
+        EndPass();
+        return;
+    }
+    if (!scheduler.DrainingReplay()) scheduler.FlushReplay();
     // While a draw is getting ready, this is for something the draw needs before it can begin
     // (a texture brought up, a copy made): the draw comes next, and the pass it begins or goes
     // on with loads the depth its target has. What is ended here with that depth buffer
@@ -816,7 +838,7 @@ void RenderManager::EndPass() {
     if (!pass.render_pass) {
         return;
     }
-    if (before_pass_ends) {
+    if (before_pass_ends && !scheduler.CapturingReplay()) {
         // (Draws of this pass that were held back are recorded now)
         before_pass_ends();
     }

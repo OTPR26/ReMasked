@@ -17,6 +17,10 @@
 namespace Vulkan {
 
 void RasterizerVulkan::HoldOrRecord(HeldDraw& draw) {
+    if (scheduler.CapturingReplay()) {
+        RecordHeld(draw, false);
+        return;
+    }
     DepthFirst& state = *depth_first;
     const u32 experiments = Common::TraceMarkers::Experiments4();
     const u32 variants = Common::TraceMarkers::Experiments5();
