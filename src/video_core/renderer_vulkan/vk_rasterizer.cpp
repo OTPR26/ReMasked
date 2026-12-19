@@ -2719,26 +2719,19 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         using namespace MM3D::CameraMidpoint;
         const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        const auto cpu=MM3D::CameraLive::GetSnapshot();
+        Matrix camera=Identity(),projection{};
+        for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)
+            projection[i][j]=pica.vs_setup.uniforms.f[i][j].ToFloat32();
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<4;++j)
+            camera[i][j]=pica.vs_setup.uniforms.f[70+i][j].ToFloat32();
+        const auto cpu=MM3D::CameraLive::GetSnapshotForCamera(MM3D::RenderGuestFrames(),now,camera);
         static std::uint64_t logged_camera_context=0;
         if(cpu.camera_context_valid&&logged_camera_context!=cpu.CameraContext()) {
             logged_camera_context=cpu.CameraContext();
             LOG_INFO(Render_Vulkan,"Interpolation camera handover: mode={} native_aiming={}",
                 cpu.camera_mode,cpu.NativeAiming());
         }
-        Matrix camera=Identity(),projection{};
-        for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)
-            projection[i][j]=pica.vs_setup.uniforms.f[i][j].ToFloat32();
-        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<4;++j)
-            camera[i][j]=pica.vs_setup.uniforms.f[70+i][j].ToFloat32();
-        bool matches=cpu.valid && now>=cpu.sampled_at_ms && now-cpu.sampled_at_ms<=100;
-        double direction_length=0,direction_dot=0;
-        for(unsigned i=0;i<3;++i) {
-            matches &= std::abs(camera[i][3]-cpu.eye[i])<1.;
-            const double direction=cpu.target[i]-cpu.eye[i];
-            direction_length+=direction*direction;direction_dot-=direction*camera[i][2];
-        }
-        matches &= direction_length>1e-6 && direction_dot/std::sqrt(std::max(direction_length,1e-6))>.9999;
+        const bool matches=MM3D::CameraLive::MatchesCamera(cpu,now,camera);
         const bool valid_transform=Rigid(camera) && WorldProjection(projection);
         const auto epoch=generation.load();
         if(epoch!=midpoint_generation || midpoint_width!=unsigned(viewport.width) || midpoint_height!=unsigned(viewport.height)) {

@@ -35,6 +35,13 @@ struct Snapshot {
 inline std::atomic<bool> enabled{false}, needs_service{false}, capture_requested{false};
 inline std::mutex mutex;
 inline Snapshot published;
+struct FrameSnapshot {
+    std::uint64_t frame{};
+    bool has_frame{};
+    Snapshot snapshot{};
+};
+inline std::array<FrameSnapshot, 16> frame_history{};
+inline std::size_t frame_history_head{0};
 inline std::atomic<float> desired_fov{45.f};
 inline std::atomic<float> desired_cutscene_fov{49.f};
 // Translation-only replacement of the two verified primary projection loads.
@@ -122,6 +129,58 @@ template<class M> bool DialogueCameraCodeMatches(M& m) {
 }
 
 inline Snapshot GetSnapshot() { std::scoped_lock lock{mutex}; return published; }
+inline bool MatchesCamera(const Snapshot& cpu, std::int64_t now,
+                          const std::array<std::array<double, 4>, 4>& camera) {
+    if (!cpu.valid || now < cpu.sampled_at_ms || now - cpu.sampled_at_ms > 200) {
+        return false;
+    }
+    double direction_length = 0, direction_dot = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!(std::abs(camera[i][3] - cpu.eye[i]) < 1.)) {
+            return false;
+        }
+        const double direction = cpu.target[i] - cpu.eye[i];
+        direction_length += direction * direction;
+        direction_dot -= direction * camera[i][2];
+    }
+    return direction_length > 1e-6 &&
+           direction_dot / std::sqrt(std::max(direction_length, 1e-6)) > .9999;
+}
+inline Snapshot GetSnapshotForCamera(std::uint64_t frame, std::int64_t now,
+                                     const std::array<std::array<double, 4>, 4>& camera) {
+    std::scoped_lock lock{mutex};
+    std::optional<Snapshot> any_match;
+    std::optional<Snapshot> frame_fallback;
+    for (std::size_t i = 0; i < frame_history.size(); ++i) {
+        const std::size_t idx =
+            (frame_history_head + frame_history.size() - 1 - i) % frame_history.size();
+        const auto& slot = frame_history[idx];
+        if (!slot.has_frame) {
+            continue;
+        }
+        if (slot.frame == frame && !frame_fallback) {
+            frame_fallback = slot.snapshot;
+        }
+        if (MatchesCamera(slot.snapshot, now, camera)) {
+            if (slot.frame == frame) {
+                return slot.snapshot;
+            }
+            if (!any_match) {
+                any_match = slot.snapshot;
+            }
+        }
+    }
+    if (any_match) {
+        return *any_match;
+    }
+    if (MatchesCamera(published, now, camera)) {
+        return published;
+    }
+    if (frame_fallback) {
+        return *frame_fallback;
+    }
+    return published;
+}
 inline void SetFov(float degrees) {
     std::scoped_lock lock{mutex};
     desired_fov.store(std::isfinite(degrees) ? std::clamp(degrees,45.f,70.f) : 45.f);
@@ -132,7 +191,13 @@ inline void SetCutsceneFov(float degrees) {
     desired_cutscene_fov.store(std::isfinite(degrees) ? std::clamp(degrees,45.f,70.f) : 49.f);
     needs_service.store(true);
 }
-inline void Stop() { SetFov(45.f); SetCutsceneFov(45.f); }
+inline void Stop() {
+    SetFov(45.f);
+    SetCutsceneFov(45.f);
+    std::scoped_lock lock{mutex};
+    frame_history = {};
+    frame_history_head = 0;
+}
 
 // CPU-thread state. The adapter reads/writes guest virtual RAM, never host UI state.
 class Engine {
@@ -192,12 +257,27 @@ public:
 };
 
 template<class Memory>
-void Service(Memory& memory,const void* space,std::int64_t sampled_at_ms) {
+void Service(Memory& memory,const void* space,std::int64_t sampled_at_ms,std::uint64_t guest_frame=0) {
     static Engine engine;
     std::scoped_lock lock{mutex};
     const float degrees=desired_fov.load();
     published=engine.Tick(memory,degrees,space);
     published.sampled_at_ms=sampled_at_ms;
+    if(published.valid) {
+        const std::size_t prev_idx = (frame_history_head + frame_history.size() - 1) % frame_history.size();
+        auto& prev = frame_history[prev_idx];
+        const bool same_pose = prev.has_frame && prev.frame == guest_frame &&
+            prev.snapshot.base == published.base &&
+            prev.snapshot.eye == published.eye &&
+            prev.snapshot.target == published.target &&
+            prev.snapshot.CameraContext() == published.CameraContext();
+        if (same_pose) {
+            prev.snapshot = published;
+        } else {
+            frame_history[frame_history_head] = {guest_frame, true, published};
+            frame_history_head = (frame_history_head + 1) % frame_history.size();
+        }
+    }
     needs_service.store(false);
 }
 }

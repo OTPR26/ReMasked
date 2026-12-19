@@ -1819,7 +1819,7 @@ void ARM_Dynarmic::Run() {
 
 
             } camera_memory{memory};
-            MM3D::CameraLive::Service(camera_memory,current_page_table.get(),std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            MM3D::CameraLive::Service(camera_memory,current_page_table.get(),std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),MM3D::guest_frames.load(std::memory_order_relaxed));
         }
     }
     UpdateCameraTraceMode();
