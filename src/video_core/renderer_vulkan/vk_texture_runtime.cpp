@@ -236,6 +236,32 @@ vk::ImageSubresourceRange MakeSubresourceRange(vk::ImageAspectFlags aspect, u32 
 constexpr u64 UPLOAD_BUFFER_SIZE = 512_MiB;
 constexpr u64 DOWNLOAD_BUFFER_SIZE = 16_MiB;
 
+struct CustomFormatBlockLayout {
+    u32 block_width;
+    u32 block_height;
+    u32 bytes_per_block;
+};
+
+CustomFormatBlockLayout GetCustomFormatBlockLayout(VideoCore::CustomPixelFormat format) {
+    switch (format) {
+    case VideoCore::CustomPixelFormat::RGBA8:
+        return {1, 1, 4};
+    case VideoCore::CustomPixelFormat::BC1:
+        return {4, 4, 8};
+    case VideoCore::CustomPixelFormat::BC3:
+    case VideoCore::CustomPixelFormat::BC5:
+    case VideoCore::CustomPixelFormat::BC7:
+    case VideoCore::CustomPixelFormat::ASTC4:
+        return {4, 4, 16};
+    case VideoCore::CustomPixelFormat::ASTC6:
+        return {6, 6, 16};
+    case VideoCore::CustomPixelFormat::ASTC8:
+        return {8, 6, 16};
+    default:
+        return {1, 1, 4};
+    }
+}
+
 /// The colour format a plain image of a depth format's size is measured with, see
 /// ReportCompression
 vk::Format PlainTwinFormat(vk::Format format) {
@@ -2401,13 +2427,17 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
 
 void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
     NoteAllWritten();
+    runtime.renderpass_cache.EndRendering();
     const u32 width = material->width;
     const u32 height = material->height;
     const auto color = material->textures[0];
-    const Common::Rectangle rect{0U, height, width, 0U};
 
     const auto upload = [&](Type type, VideoCore::CustomTexture* texture) {
-        const u32 custom_size = static_cast<u32>(texture->data.size());
+        if (!texture || texture->data.empty() || width == 0 || height == 0) {
+            return;
+        }
+        const u64 custom_size = texture->data.size();
+        const u64 buffer_capacity = runtime.upload_buffer.Size();
         const RecordParams params = {
             .aspect = vk::ImageAspectFlagBits::eColor,
             .pipeline_flags = PipelineStageFlags(),
@@ -2415,56 +2445,99 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
             .src_image = Image(type),
         };
 
-        const auto [data, offset, invalidate] = runtime.upload_buffer.Map(custom_size, 0);
-        std::memcpy(data, texture->data.data(), custom_size);
-        runtime.upload_buffer.Commit(custom_size);
+        const auto record_copy = [&](u32 offset, u32 y_offset, u32 copy_height) {
+            scheduler.Record([buffer = runtime.upload_buffer.Handle(), level, params, width,
+                              y_offset, copy_height, offset](vk::CommandBuffer cmdbuf) {
+                const vk::BufferImageCopy buffer_image_copy = {
+                    .bufferOffset = offset,
+                    .bufferRowLength = 0,
+                    .bufferImageHeight = 0,
+                    .imageSubresource{
+                        .aspectMask = params.aspect,
+                        .mipLevel = level,
+                        .baseArrayLayer = 0,
+                        .layerCount = 1,
+                    },
+                    .imageOffset = {0, static_cast<s32>(y_offset), 0},
+                    .imageExtent = {width, copy_height, 1},
+                };
 
-        scheduler.Record([buffer = runtime.upload_buffer.Handle(), level, params, rect,
-                          offset = offset](vk::CommandBuffer cmdbuf) {
-            const vk::BufferImageCopy buffer_image_copy = {
-                .bufferOffset = offset,
-                .bufferRowLength = 0,
-                .bufferImageHeight = rect.GetHeight(),
-                .imageSubresource{
-                    .aspectMask = params.aspect,
-                    .mipLevel = level,
-                    .baseArrayLayer = 0,
-                    .layerCount = 1,
-                },
-                .imageOffset = {static_cast<s32>(rect.left), static_cast<s32>(rect.bottom), 0},
-                .imageExtent = {rect.GetWidth(), rect.GetHeight(), 1},
-            };
+                const vk::ImageMemoryBarrier read_barrier = {
+                    .srcAccessMask = params.src_access,
+                    .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+                    .oldLayout = vk::ImageLayout::eGeneral,
+                    .newLayout = vk::ImageLayout::eTransferDstOptimal,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = params.src_image,
+                    .subresourceRange = MakeSubresourceRange(params.aspect, level),
+                };
+                const vk::ImageMemoryBarrier write_barrier = {
+                    .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                    .dstAccessMask = params.src_access,
+                    .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                    .newLayout = vk::ImageLayout::eGeneral,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = params.src_image,
+                    .subresourceRange = MakeSubresourceRange(params.aspect, level),
+                };
 
-            const vk::ImageMemoryBarrier read_barrier = {
-                .srcAccessMask = params.src_access,
-                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
-                .oldLayout = vk::ImageLayout::eGeneral,
-                .newLayout = vk::ImageLayout::eTransferDstOptimal,
-                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image = params.src_image,
-                .subresourceRange = MakeSubresourceRange(params.aspect, level),
-            };
-            const vk::ImageMemoryBarrier write_barrier = {
-                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-                .dstAccessMask = params.src_access,
-                .oldLayout = vk::ImageLayout::eTransferDstOptimal,
-                .newLayout = vk::ImageLayout::eGeneral,
-                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image = params.src_image,
-                .subresourceRange = MakeSubresourceRange(params.aspect, level),
-            };
+                cmdbuf.pipelineBarrier(params.pipeline_flags, vk::PipelineStageFlagBits::eTransfer,
+                                       vk::DependencyFlagBits::eByRegion, {}, {}, read_barrier);
 
-            cmdbuf.pipelineBarrier(params.pipeline_flags, vk::PipelineStageFlagBits::eTransfer,
-                                   vk::DependencyFlagBits::eByRegion, {}, {}, read_barrier);
+                cmdbuf.copyBufferToImage(buffer, params.src_image,
+                                         vk::ImageLayout::eTransferDstOptimal, buffer_image_copy);
 
-            cmdbuf.copyBufferToImage(buffer, params.src_image, vk::ImageLayout::eTransferDstOptimal,
-                                     buffer_image_copy);
+                cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, params.pipeline_flags,
+                                       vk::DependencyFlagBits::eByRegion, {}, {}, write_barrier);
+            });
+        };
 
-            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, params.pipeline_flags,
-                                   vk::DependencyFlagBits::eByRegion, {}, {}, write_barrier);
-        });
+        if (custom_size <= buffer_capacity) {
+            const u32 upload_size = static_cast<u32>(custom_size);
+            const auto [data, offset, invalidate] = runtime.upload_buffer.Map(upload_size, 16);
+            std::memcpy(data, texture->data.data(), upload_size);
+            runtime.upload_buffer.Commit(upload_size);
+            record_copy(offset, 0, height);
+            return;
+        }
+
+        // Split oversized custom textures (e.g. 8192x8192 RGBA8 = 256 MiB) into block-row
+        // stripes that fit inside the host-visible upload ring buffer without asserting.
+        const auto layout = GetCustomFormatBlockLayout(texture->format);
+        const u64 blocks_x =
+            (static_cast<u64>(width) + layout.block_width - 1) / layout.block_width;
+        const u64 blocks_y =
+            (static_cast<u64>(height) + layout.block_height - 1) / layout.block_height;
+        const u64 block_row_bytes = blocks_x * layout.bytes_per_block;
+        const u64 expected_size = block_row_bytes * blocks_y;
+        if (block_row_bytes == 0 || block_row_bytes > buffer_capacity ||
+            custom_size < expected_size) {
+            LOG_ERROR(Render_Vulkan,
+                      "Cannot upload oversized custom texture {} ({}x{}, {} bytes, upload buffer "
+                      "{} bytes)",
+                      texture->path, width, height, custom_size, buffer_capacity);
+            return;
+        }
+
+        const u64 target_chunk_bytes = std::max(block_row_bytes, buffer_capacity / 2);
+        const u64 max_block_rows = std::max<u64>(1, target_chunk_bytes / block_row_bytes);
+        const u32 max_rows =
+            static_cast<u32>(std::min<u64>(max_block_rows * layout.block_height, height));
+
+        for (u32 y = 0; y < height; y += max_rows) {
+            const u32 rows = std::min(max_rows, height - y);
+            const u64 block_rows =
+                (static_cast<u64>(rows) + layout.block_height - 1) / layout.block_height;
+            const u32 chunk_bytes = static_cast<u32>(block_rows * block_row_bytes);
+            const u64 src_offset = (static_cast<u64>(y) / layout.block_height) * block_row_bytes;
+
+            const auto [data, offset, invalidate] = runtime.upload_buffer.Map(chunk_bytes, 16);
+            std::memcpy(data, texture->data.data() + src_offset, chunk_bytes);
+            runtime.upload_buffer.Commit(chunk_bytes);
+            record_copy(offset, y, rows);
+        }
     };
 
     upload(Type::Base, color);
