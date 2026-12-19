@@ -483,6 +483,10 @@ void RenderManager::BeginPass(const RenderPass& new_pass) {
         scheduler.BeginHolding();
     } else {
         RecordPassBegin(new_pass);
+        // A new unheld render pass (or clearColorImage/clearDepthStencilImage before it)
+        // must rebind the graphics pipeline on drivers that invalidate pipeline state across
+        // pass boundaries (e.g. Qualcomm Adreno 830).
+        scheduler.MakeDirty(StateFlags::Pipeline);
     }
     pass_reads.clear();
     pass_reads_known = false;

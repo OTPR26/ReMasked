@@ -2537,13 +2537,24 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             return AccelerateDrawBatchInternal(is_indexed, hints.subpixel_cull_mask);
         }
         if (cpu_interpolation) {
-            if (!pipeline_cache.BindPipeline(pipeline_info, true)) return false;
+            const auto cpu_draw = use_midpoint_cpu_draw ? midpoint_cpu_draw : native_cpu_draw;
+            if (!cpu_draw.count) {
+                return true;
+            }
+            GraphicsPipeline* const pipeline = pipeline_cache.FindPipeline(pipeline_info, true);
+            if (!pipeline) {
+                return false;
+            }
+            HeldDraw draw{};
+            draw.pipeline = pipeline;
+            draw.info = pipeline_info;
+            draw.bindings = pipeline_cache.CurrentBindings();
+            draw.stream_offset = cpu_draw.offset;
+            draw.stream_count = cpu_draw.count;
+            draw.reads_target = pipeline_info.state.attachments.color_input != 0 && own_pixel != 0;
+            KeepPassOpen();
+            HoldOrRecord(draw);
             draw_recorded = true;
-            const auto draw = use_midpoint_cpu_draw ? midpoint_cpu_draw : native_cpu_draw;
-            scheduler.Record([buffer = stream_buffer.Handle(), draw](vk::CommandBuffer cmdbuf) {
-                cmdbuf.bindVertexBuffers(0, buffer, draw.offset);
-                cmdbuf.draw(draw.count, 1, 0, 0);
-            });
             return true;
         }
         const u32 vertex_count = static_cast<u32>(vertex_batch.size());
@@ -3440,6 +3451,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                         midpoint_opaque_world_frame=frame;
                     pipeline_info.state.attachments.color=VideoCore::PixelFormat::RGBA8;
                     pipeline_info.state.attachments.depth=VideoCore::PixelFormat::D24S8;
+                    pipeline_info.state.attachments.sample_count=1;
+                    pipeline_info.state.attachments.color_input=0;
+                    const auto saved_midpoint_fs=pipeline_cache.ChosenFor(ProgramType::FS);
+                    if(own_pixel!=0) {
+                        pipeline_cache.UseFragmentShader(regs,user_config,depth_range.has_value(),
+                            host_scissor,color_unused,rows_from_top,static_cast<u32>(flat_tables),
+                            static_cast<u32>(flat_tables>>32),0,uses_atlas);
+                    }
                     pipeline_info.dynamic_info.viewport={viewport.x,viewport.y,viewport.x+viewport.width,viewport.y+viewport.height};
                     pipeline_info.dynamic_info.scissor=draw_rect;
                     pipeline_cache.BindPipeline(pipeline_info,true);
@@ -3463,6 +3482,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                     layer->x=viewport.x;layer->y=viewport.y;
                     layer->viewport_width=viewport.width;layer->viewport_height=viewport.height;
                     layer->End(false);++midpoint_copies;midpoint_last_draw_ms=now;
+                    if(own_pixel!=0)pipeline_cache.RestoreShader(ProgramType::FS,saved_midpoint_fs);
                     if(map_trace)map_trace->flags|=16;
                     const auto& scene_fb=regs.framebuffer.framebuffer;
                     midpoint_scene_copies.Begin(frame,scene_fb.GetColorBufferPhysicalAddress(),
@@ -3495,7 +3515,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         if(!match.atlas_selection || match.presentation) continue;
         MM3D::Atlas::Build(match,atlas_uniforms);
         fs_data_dirty=true; UploadUniforms(accelerate);
-        pipeline_cache.UseFragmentShader(regs,user_config,true);
+        pipeline_cache.UseFragmentShader(regs,user_config,depth_range.has_value(),host_scissor,
+            color_unused,rows_from_top,static_cast<u32>(flat_tables),
+            static_cast<u32>(flat_tables>>32),own_pixel,true);
         // Uniform uploads can submit command buffers and end the current pass.
         renderpass_cache.BeginRendering(framebuffer,draw_rect);
         pipeline_info.dynamic_info.viewport={viewport.x,viewport.y,viewport.x+viewport.width,viewport.y+viewport.height};
@@ -4107,7 +4129,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                 glare_alpha_override=glare_half_alpha;
             }
             fs_data_dirty=true; UploadUniforms(accelerate);
-            pipeline_cache.UseFragmentShader(regs,user_config,match.atlas_selection || (midpoint_ui && use_pause));
+            pipeline_cache.UseFragmentShader(regs,user_config,depth_range.has_value(),host_scissor,
+                color_unused,rows_from_top,static_cast<u32>(flat_tables),
+                static_cast<u32>(flat_tables>>32),0,match.atlas_selection || (midpoint_ui && use_pause));
             const unsigned w = std::max<unsigned>(draw_rect.right, viewport.x + viewport.width);
             const unsigned h = std::max<unsigned>(draw_rect.top, viewport.y + viewport.height);
             const bool title_depth=midpoint_ui && midpoint_title_logo;
@@ -4123,6 +4147,8 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                 pipeline_info.dynamic_info.scissor = draw_rect;
                 pipeline_info.state.attachments.color = VideoCore::PixelFormat::RGBA8;
                 pipeline_info.state.attachments.depth = midpoint_ui?VideoCore::PixelFormat::D24S8:VideoCore::PixelFormat::Invalid;
+                pipeline_info.state.attachments.sample_count = 1;
+                pipeline_info.state.attachments.color_input = 0;
                 if(!stencil_scene && !title_depth)pipeline_info.state.depth_stencil.value = 0;
                 auto& copy_blend = pipeline_info.state.blending;
                 if(!stencil_scene)copy_blend.color_write_mask = 15;

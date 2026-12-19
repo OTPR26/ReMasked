@@ -136,12 +136,15 @@ bool PromptLayer::Begin(unsigned w, unsigned h, float depth_clear, bool reset_de
     });
     manager.BeginRendering(Vulkan::RenderPass{.framebuffer=framebuffer, .render_pass=pass,
         .render_area={{0,0},{w,h}}, .clears={}, .do_clear=0});
+    scheduler.MakeDirty(Vulkan::StateFlags::Pipeline);
     visible = true;
     return true;
 }
 void PromptLayer::End(bool prepare_sampling) {
-    if ((!scheduler.CapturingReplay() && !scheduler.NativeDrawActive()) || prepare_sampling)
+    if ((!scheduler.CapturingReplay() && !scheduler.NativeDrawActive()) || prepare_sampling) {
         manager.EndRendering();
+        scheduler.MakeDirty(Vulkan::StateFlags::Pipeline);
+    }
     pending_sample_barrier=true;
     if(prepare_sampling)PrepareForSampling();
 }
