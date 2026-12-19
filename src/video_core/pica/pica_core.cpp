@@ -1729,7 +1729,11 @@ void PicaCore::DrawArrays(bool is_indexed) {
     const u32 own_pixel_units = OwnPixelUnitsOfDraw(is_indexed);
     // Draws shaded on the CPU that are waiting to be drawn together go first, before a draw
     // that is not added to them: one the host shades, or one the rasterizer is told about
-    if (sw_batch_open && (accelerate_draw || tells_overwrite || own_pixel_units != 0)) {
+    if (sw_batch_open && (accelerate_draw || tells_overwrite || own_pixel_units != 0
+#ifdef ENABLE_MM3D_PRESENTATION
+                          || cpu_interpolation
+#endif
+                          )) {
         FlushSoftwareBatch();
     }
     // Build immutable per-draw hints on the stack (no stateful NoteDraw* side-channel setters).
@@ -1827,6 +1831,11 @@ void PicaCore::DrawArrays(bool is_indexed) {
     // seen on its own.
     bool on_its_own = tells_overwrite || own_pixel_units != 0 || debug_context ||
                       ++sw_batch_draws >= MAX_BATCHED_DRAWS;
+#ifdef ENABLE_MM3D_PRESENTATION
+    // CPU interpolation replays per-draw captured input vertices inside DrawTriangles
+    // before cpu_vertex_replay is cleared right below, so draws cannot be deferred.
+    on_its_own |= cpu_interpolation || capture_cpu_vertices;
+#endif
 #ifdef CITRA_ENABLE_TRACE_MARKERS
     on_its_own |= VideoCore::FrameStateDump::IsActive();
 #endif
