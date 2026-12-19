@@ -33,6 +33,9 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_debugger.h"
 #include "video_core/gpu_impl.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/diagnostics.h"
+#endif
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/renderer_base.h"
@@ -484,6 +487,11 @@ void GPU::DecoderLoop() {
             impl->renderer->ComposeFrame(next.present_vblank);
         } else if (next.is_swap) {
             SetBufferSwap(next.swap_screen, next.swap_info);
+#ifdef ENABLE_MM3D_PRESENTATION
+            if (next.swap_screen == 0) {
+                MM3D::SetRenderGuestFrame(next.swap_guest_frame, next.swap_guest_time_us);
+            }
+#endif
         } else {
             if (!next.list_copy.empty()) {
                 impl->pica.UseCommandListCopy(next.list_copy.data());
@@ -1532,13 +1540,21 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
     const bool from_queue = std::this_thread::get_id() == impl->decoder_id.load();
     if (impl->early_completion && !from_queue && UsesDecoder()) {
         // What the pacing rule goes by is kept where the game is told "done": here
+        u64 swap_guest_frame = 0;
+        s64 swap_guest_time_us = -1;
         if (screen_id == 0) {
             if (const auto left = VirtualToPhysicalAddress(info.address_left, info.stride)) {
                 render_pace.NoteShown(*left);
                 render_pace.SetStride(info.stride);
             }
-            // The game's frame ends here, whenever the decoder gets to it
-            impl->system.perf_stats->EndGameFrame(impl->timing.GetGlobalTimeUs().count());
+            // The game's frame ends here, whenever the decoder gets to it.
+            // Defer advancing MM3D's render frame counter until GpuDecoder executes
+            // this queued swap so draws and MidpointStatus stay on the same frame.
+            swap_guest_time_us = impl->timing.GetGlobalTimeUs().count();
+            impl->system.perf_stats->EndGameFrame(swap_guest_time_us, false);
+#ifdef ENABLE_MM3D_PRESENTATION
+            swap_guest_frame = MM3D::guest_frames.load(std::memory_order_relaxed);
+#endif
             Common::Hitches::NoteGameFrame();
             impl->frame_ordinal = 0;
         }
@@ -1548,6 +1564,8 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
         item.is_swap = true;
         item.swap_screen = screen_id;
         item.swap_info = info;
+        item.swap_guest_frame = swap_guest_frame;
+        item.swap_guest_time_us = swap_guest_time_us;
         item.submit_ticks = static_cast<u64>(impl->timing.GetGlobalTicks());
         impl->Queue(std::move(item));
         return;

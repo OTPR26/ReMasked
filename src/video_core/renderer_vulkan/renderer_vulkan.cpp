@@ -697,13 +697,13 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
             const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
             using namespace MM3D::CameraMidpoint;
-            auto status=rasterizer.MidpointStatus(MM3D::guest_frames.load());
+            auto status=rasterizer.MidpointStatus(MM3D::RenderGuestFrames());
             if(native_preview.load())status=PresentationStatus::Comparison;
-            const auto guest_us=MM3D::guest_frame_time_us.load();
-            const auto plan=midpoint_clock.Next(MM3D::guest_frames.load(),now,
+            const auto guest_us=MM3D::RenderGuestFrameTimeUs();
+            const auto plan=midpoint_clock.Next(MM3D::RenderGuestFrames(),now,
                 status==PresentationStatus::Active,guest_us>=0 ?
                     std::optional<std::int64_t>{guest_us/1000} : std::nullopt);
-            MM3D::EffectCapture::ObservePresentation({MM3D::guest_frames.load(),
+            MM3D::EffectCapture::ObservePresentation({MM3D::RenderGuestFrames(),
                 static_cast<unsigned>(status),static_cast<unsigned>(plan),true});
             presentation_status=plan==Presentation::Skip || plan==Presentation::Pair ?
                 PresentationStatus::Active : status==PresentationStatus::Active ?
@@ -737,7 +737,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
                 passes=2;++MM3D::CameraMidpoint::presented_pairs;
             }
         } else {
-            MM3D::EffectCapture::ObservePresentation({MM3D::guest_frames.load(),
+            MM3D::EffectCapture::ObservePresentation({MM3D::RenderGuestFrames(),
                 static_cast<unsigned>(MM3D::CameraMidpoint::PresentationStatus::Settings),0,false});
             midpoint_clock.Reset();
             midpoint_status_time=0;midpoint_status_pairs=0;midpoint_status_counts={};
@@ -755,7 +755,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
     const auto capture_now=menu_capture_at?MM3D::InputLatency::Now():0;
     const bool menu_capture_pair=passes==2 && menu_capture_at && capture_now>=menu_capture_at &&
         capture_now<menu_capture_at+20000000 &&
-        MM3D::CameraMidpoint::capture_menu_motion_frame.load()+1==MM3D::guest_frames.load();
+        MM3D::CameraMidpoint::capture_menu_motion_frame.load()+1==MM3D::RenderGuestFrames();
     if(menu_capture_pair || (menu_capture_at && capture_now>=menu_capture_at+20000000))
         MM3D::CameraMidpoint::capture_menu_pair_at_us=0;
 #endif
@@ -844,7 +844,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
 #ifdef ENABLE_MM3D_PRESENTATION
         MM3D::InterpolationPerformance::Scope timing{MM3D::InterpolationPerformance::Part::Present};
 #endif
-        window.Present(frame, composing_vblank);
+        window.Present(frame, composing_vblank + pass);
         }
 #ifdef ENABLE_MM3D_PRESENTATION
         midpoint_presenting=false;

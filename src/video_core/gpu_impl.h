@@ -77,6 +77,8 @@ struct GPU::Impl {
         bool is_swap{};
         u32 swap_screen{};
         Service::GSP::FrameBufferInfo swap_info{};
+        u64 swap_guest_frame{};
+        s64 swap_guest_time_us{-1};
         /// Nor a swap: the composing of a VBlank's image, in its place as well
         bool is_present{};
         u64 present_vblank{};

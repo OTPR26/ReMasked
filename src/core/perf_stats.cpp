@@ -161,12 +161,13 @@ void PerfStats::EndSystemFrame() {
     previous_frame_end = frame_end;
 }
 
-void PerfStats::EndGameFrame([[maybe_unused]] s64 guest_time_us) {
+void PerfStats::EndGameFrame([[maybe_unused]] s64 guest_time_us,
+                             [[maybe_unused]] bool update_render_frame) {
     std::scoped_lock lock{object_mutex};
 
     game_frames += 1;
 #ifdef ENABLE_MM3D_PRESENTATION
-    MM3D::OnGuestFrame(guest_time_us);
+    MM3D::OnGuestFrame(guest_time_us, update_render_frame);
 #endif
     total_game_frames += 1;
     PerfStats::game_frames_updated = true;

@@ -1218,7 +1218,7 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
                 const auto& v = vs_setup.uniforms.f[*index];
                 decoded = {v.x.ToFloat32(), v.y.ToFloat32(), v.z.ToFloat32(), v.w.ToFloat32()};
             }
-            MM3D::CameraCapture::ObserveUpload(MM3D::guest_frames.load(), vs_setup.GetProgramCodeHash(),
+            MM3D::CameraCapture::ObserveUpload(MM3D::RenderGuestFrames(), vs_setup.GetProgramCodeHash(),
                 camera_upload_list_address, camera_upload_word_address, upload_slot, upload_float32,
                 value, index.has_value(), decoded);
         }
@@ -1808,7 +1808,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
         regs.internal.pipeline.num_vertices <= 65536 &&
         MM3D::CpuInterpolation::CaptureShader(vs_setup.GetProgramCodeHash(),
             vs_setup.GetSwizzleDataHash(), regs.internal.pipeline.num_vertices,
-            vs_setup.uniforms.f[10].w.ToFloat32(), MM3D::guest_frames.load(),
+            vs_setup.uniforms.f[10].w.ToFloat32(), MM3D::RenderGuestFrames(),
             MM3D::LinkPoseCapture::interpolation_generation.load(),
             {vs_setup.uniforms.f[94].x.ToFloat32(),vs_setup.uniforms.f[94].y.ToFloat32(),
              vs_setup.uniforms.f[94].z.ToFloat32(),vs_setup.uniforms.f[94].w.ToFloat32()},

@@ -36,7 +36,13 @@ object RefreshRateUtil {
 
             var newModeId: Int?
             if (sixtyHz) {
-                newModeId = supportedModes.firstOrNull { mode -> mode.refreshRate == 60f }?.modeId
+                newModeId = supportedModes
+                    .filter { mode ->
+                        mode.physicalWidth == it.mode.physicalWidth &&
+                            mode.physicalHeight == it.mode.physicalHeight &&
+                            kotlin.math.abs(mode.refreshRate - 60f) < 1f
+                    }
+                    .minByOrNull { mode -> kotlin.math.abs(mode.refreshRate - 60f) }?.modeId
             } else {
                 // Set the preferred display mode to the one with the highest refresh rate
                 newModeId = maxRefreshRate.modeId
@@ -46,7 +52,9 @@ object RefreshRateUtil {
                 return
             }
 
-            window.attributes.preferredDisplayModeId = newModeId
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = newModeId
+            }
         }
     }
 }

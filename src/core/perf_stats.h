@@ -86,7 +86,7 @@ public:
     void EndSwap();
     void BeginSystemFrame();
     void EndSystemFrame();
-    void EndGameFrame(s64 guest_time_us);
+    void EndGameFrame(s64 guest_time_us, bool update_render_frame = true);
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 

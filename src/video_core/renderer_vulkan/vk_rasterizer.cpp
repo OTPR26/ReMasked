@@ -711,7 +711,7 @@ void RasterizerVulkan::SetupVertexArray() {
             MM3D::GlareInterpolation::Points points;
             if(src.GetSize()>=sizeof(points)) {
                 std::memcpy(points.data(),src.GetPtr(),sizeof(points));
-                if(auto blended=glare_history.Apply(MM3D::guest_frames.load(),
+                if(auto blended=glare_history.Apply(MM3D::RenderGuestFrames(),
                     regs.texturing.texture0.GetPhysicalAddress(),MM3D::CameraMidpoint::generation.load(),points)) {
                     const auto stride=Common::AlignUp(12u,stride_alignment);
                     auto [dst,offset,unused]=stream_buffer.Map(stride*49,16);
@@ -755,7 +755,7 @@ void RasterizerVulkan::SetupVertexArray() {
                     MM3D::RippleInterpolation::Mesh mesh;mesh.points.resize(ripple_count);mesh.colors.resize(ripple_count);
                     std::memcpy(mesh.points.data(),positions.GetPtr(),ripple_count*12);
                     std::memcpy(mesh.colors.data(),colors.GetPtr(),ripple_count*16);
-                    if(auto half=ripple_history.Apply(MM3D::guest_frames.load(),regs.texturing.texture0.GetPhysicalAddress(),
+                    if(auto half=ripple_history.Apply(MM3D::RenderGuestFrames(),regs.texturing.texture0.GetPhysicalAddress(),
                                                      MM3D::CameraMidpoint::generation.load(),mesh)) {
                         std::array<u32,2> offsets{};
                         for(unsigned part=0;part<2;++part) {
@@ -792,7 +792,7 @@ void RasterizerVulkan::SetupVertexArray() {
             if(p.GetSize()>=60 && c.GetSize()>=80 && t.GetSize()>=40) {
                 MM3D::SplashInterpolation::Sprite sprite;
                 std::memcpy(sprite.points.data(),p.GetPtr(),60);std::memcpy(sprite.colors.data(),c.GetPtr(),80);std::memcpy(sprite.uv.data(),t.GetPtr(),40);
-                if(auto mid=splash_history.Apply(MM3D::guest_frames.load(),regs.texturing.texture0.GetPhysicalAddress(),MM3D::CameraMidpoint::generation.load(),sprite)) {
+                if(auto mid=splash_history.Apply(MM3D::RenderGuestFrames(),regs.texturing.texture0.GetPhysicalAddress(),MM3D::CameraMidpoint::generation.load(),sprite)) {
                     std::array<u32,3> offsets;
                     for(unsigned part=0;part<3;++part) {
                         const unsigned size=part==0?12:part==1?16:8,stride=Common::AlignUp(size,stride_alignment);
@@ -1494,7 +1494,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     MM3D::Profiles::ClearDrawTexcoordBounds();
     const auto midpoint_background = [&] {
         const auto& fb=regs.framebuffer.framebuffer;
-        return midpoint_color_clears.Background(MM3D::guest_frames.load(),
+        return midpoint_color_clears.Background(MM3D::RenderGuestFrames(),
             fb.GetColorBufferPhysicalAddress(),fb.GetWidth(),fb.GetHeight(),
             fb.color_format==Pica::FramebufferRegs::ColorFormat::RGBA8);
     };
@@ -1970,7 +1970,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
 
 #ifdef ENABLE_MM3D_PRESENTATION
     const bool use_pause=pause_draw[0]||pause_draw[1]||pause_draw[2]||pause_draw[3];
-    const auto inventory_owner=MM3D::InventoryInterpolation::Owner(MM3D::guest_frames.load(),
+    const auto inventory_owner=MM3D::InventoryInterpolation::Owner(MM3D::RenderGuestFrames(),
         MM3D::LinkPoseCapture::interpolation_generation.load());
     const bool padded_scene_copy=[&] {
         if(!MM3D::CameraMidpoint::present_60.load() || !replay_geometry || shadow_rendering ||
@@ -1978,7 +1978,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
            !MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight()) ||
            pica.vs_setup.GetProgramCodeHash()!=0x89b1ab98da3d9241ULL ||
            pica.vs_setup.GetSwizzleDataHash()!=0x6f0b398b1fc186a9ULL)return false;
-        const auto frame=MM3D::guest_frames.load();
+        const auto frame=MM3D::RenderGuestFrames();
         const auto& row=pica.vs_setup.uniforms.f[3];
         const bool ortho=row.x.ToFloat32()==0 && row.y.ToFloat32()==0 &&
             row.z.ToFloat32()==0 && row.w.ToFloat32()==1;
@@ -2168,7 +2168,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             }
         }
         if(!shadow_rendering && using_color_fb) {
-            MM3D::CameraCapture::Observe(MM3D::guest_frames.load(), pica.vs_setup.GetProgramCodeHash(),
+            MM3D::CameraCapture::Observe(MM3D::RenderGuestFrames(), pica.vs_setup.GetProgramCodeHash(),
                 pica.vs_setup.GetSwizzleDataHash(), regs.pipeline.num_vertices, accelerate,
                 wide_viewport.GetWidth(), wide_viewport.GetHeight(),
                 u32(regs.framebuffer.output_merger.depth_color_mask), observed,
@@ -2180,7 +2180,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                  .indexed=is_indexed, .index16=is_indexed && regs.pipeline.index_array.format!=0,
                  .valid=accelerate});
         }
-        MM3D::Trace::Observe(MM3D::guest_frames.load(), pica.vs_setup.GetProgramCodeHash(),
+        MM3D::Trace::Observe(MM3D::RenderGuestFrames(), pica.vs_setup.GetProgramCodeHash(),
             pica.vs_setup.GetSwizzleDataHash(), regs.pipeline.num_vertices, accelerate, observed,
             std::span<const u32>(pica.vs_setup.GetProgramCode()).first(
                 std::min<u32>(pica.vs_setup.GetBiggestProgramSize(), Pica::MAX_PROGRAM_CODE_LENGTH)));
@@ -2216,7 +2216,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
        pica.vs_setup.GetProgramCodeHash()==0x89b1ab98da3d9241ULL &&
        pica.vs_setup.GetSwizzleDataHash()==0x6f0b398b1fc186a9ULL) {
         MM3D::LinkPoseCapture::Draw sample;
-        sample.frame=MM3D::guest_frames.load();sample.vertices=regs.pipeline.num_vertices;
+        sample.frame=MM3D::RenderGuestFrames();sample.vertices=regs.pipeline.num_vertices;
         sample.vertex_base=regs.pipeline.vertex_attributes.GetPhysicalBaseAddress();
         sample.index_offset=is_indexed?u32(regs.pipeline.index_array.offset):0;
         for(unsigned bone=0;bone<10;++bone)for(unsigned i=0;i<12;++i)
@@ -2225,10 +2225,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     }
 #endif
 #ifdef ENABLE_MM3D_PRESENTATION
-    if(MM3D::EffectCapture::Recording(MM3D::guest_frames.load()) && !shadow_rendering && using_color_fb &&
+    if(MM3D::EffectCapture::Recording(MM3D::RenderGuestFrames()) && !shadow_rendering && using_color_fb &&
        MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight())) {
         MM3D::EffectCapture::Draw d;
-        d.frame=MM3D::guest_frames.load();d.shader=pica.vs_setup.GetProgramCodeHash();
+        d.frame=MM3D::RenderGuestFrames();d.shader=pica.vs_setup.GetProgramCodeHash();
         d.swizzle=pica.vs_setup.GetSwizzleDataHash();d.vertices=regs.pipeline.num_vertices;
         d.base=regs.pipeline.vertex_attributes.GetPhysicalBaseAddress();
         d.offset=is_indexed?u32(regs.pipeline.index_array.offset):0;
@@ -2327,7 +2327,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         MM3D::Textures::hidden.fetch_add(1);
         return true;
     }
-    if (MM3D::draw_probe.Hide(MM3D::guest_frames.load(), pica.vs_setup.GetProgramCodeHash(),
+    if (MM3D::draw_probe.Hide(MM3D::RenderGuestFrames(), pica.vs_setup.GetProgramCodeHash(),
                               regs.pipeline.num_vertices, accelerate)) {
         return true;
     }
@@ -2522,7 +2522,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         }
     };
     if (guest_profile != mm3d_draw_profiles.end()) transform_viewport(*guest_profile);
-    MM3D::draw_probe.ObserveScissor(MM3D::guest_frames.load(),
+    MM3D::draw_probe.ObserveScissor(MM3D::RenderGuestFrames(),
         pica.vs_setup.GetProgramCodeHash(), regs.pipeline.num_vertices,
         pipeline_info.dynamic_info.scissor.left, pipeline_info.dynamic_info.scissor.top,
         pipeline_info.dynamic_info.scissor.right, pipeline_info.dynamic_info.scissor.bottom);
@@ -2652,7 +2652,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
            blend.color_blend_eq==Pica::FramebufferRegs::BlendEquation::Add &&
            blend.color_write_mask==15 && !pipeline_info.state.depth_stencil.stencil_test_enable &&
            TransformationFeedback(projection,model,
-               midpoint_scene_copies.PreviousContains(MM3D::guest_frames.load(),
+               midpoint_scene_copies.PreviousContains(MM3D::RenderGuestFrames(),
                    regs.texturing.texture0.GetPhysicalAddress()),regs.pipeline.num_vertices,
                unsigned(textures.texture0_enable)|(unsigned(textures.texture1_enable)<<1)|
                    (unsigned(textures.texture2_enable)<<2))) {
@@ -2687,14 +2687,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     // effects. Keep their native depth/blending state and original draw order;
     // perspective + verified shader identify this path, not depth testing alone.
     std::optional<MM3D::EffectCapture::MapReplay> map_trace;
-    if(MM3D::EffectCapture::Recording(MM3D::guest_frames.load()) &&
+    if(MM3D::EffectCapture::Recording(MM3D::RenderGuestFrames()) &&
        pica.vs_setup.GetProgramCodeHash()==0x89b1ab98da3d9241ULL &&
        pica.vs_setup.GetSwizzleDataHash()==0x6f0b398b1fc186a9ULL) {
         MM3D::CameraMidpoint::Matrix p{};
         for(unsigned r=0;r<4;++r)for(unsigned c=0;c<4;++c)p[r][c]=pica.vs_setup.uniforms.f[r][c].ToFloat32();
         if(MM3D::WorldMapInterpolation::Projection(p)) {
             map_trace.emplace();auto& t=*map_trace;
-            t.frame=MM3D::guest_frames.load();t.texture=regs.texturing.texture0.GetPhysicalAddress();
+            t.frame=MM3D::RenderGuestFrames();t.texture=regs.texturing.texture0.GetPhysicalAddress();
             t.vertices=regs.pipeline.num_vertices;
             t.owner=MM3D::InventoryInterpolation::Owner(t.frame,MM3D::LinkPoseCapture::interpolation_generation.load(),true);
             t.flags=(pica.CanReplayCpuVertices()?4u:0u)|(cpu_interpolation?32u:0u)|
@@ -2713,7 +2713,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
        pica.vs_setup.GetProgramCodeHash()==0x89b1ab98da3d9241ULL &&
        pica.vs_setup.GetSwizzleDataHash()==0x6f0b398b1fc186a9ULL &&
        (!pipeline_info.state.depth_stencil.stencil_test_enable ||
-        midpoint_stencil_frame==MM3D::guest_frames.load()) && !guest_regions.info[0] &&
+        midpoint_stencil_frame==MM3D::RenderGuestFrames()) && !guest_regions.info[0] &&
        !use_pause && viewport.x==0 && viewport.y==0 && viewport.width>0 && viewport.height>0) {
         MM3D::InterpolationPerformance::Scope performance_replay{MM3D::InterpolationPerformance::Part::Replay};
         using namespace MM3D::CameraMidpoint;
@@ -2760,7 +2760,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             if(MM3D::InputLatency::Active()) {
                 static std::uint64_t trace_frame=~std::uint64_t{};
                 static unsigned trace_draws[2]{};
-                const auto frame=MM3D::guest_frames.load();
+                const auto frame=MM3D::RenderGuestFrames();
                 if(trace_frame!=frame) { trace_frame=frame;trace_draws[0]=trace_draws[1]=0; }
                 if(frame%30<2 && trace_draws[matches?1:0]++<24) {
                     LOG_INFO(Render_Vulkan,
@@ -2774,14 +2774,14 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                 }
             }
             bool fallback=false;
-            const auto map_owner=MM3D::InventoryInterpolation::Owner(MM3D::guest_frames.load(),
+            const auto map_owner=MM3D::InventoryInterpolation::Owner(MM3D::RenderGuestFrames(),
                 MM3D::LinkPoseCapture::interpolation_generation.load(),true);
             auto map_model_view=MM3D::CameraMidpoint::Identity();
             for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)
                 map_model_view[r][c]=pica.vs_setup.uniforms.f[20+r][c].ToFloat32();
-            const bool map_camera=world_map_history.Recognize(MM3D::guest_frames.load(),
+            const bool map_camera=world_map_history.Recognize(MM3D::RenderGuestFrames(),
                 map_owner,epoch,camera,projection,map_model_view);
-            const auto map_half=world_map_history.Apply(MM3D::guest_frames.load(),now,
+            const auto map_half=world_map_history.Apply(MM3D::RenderGuestFrames(),now,
                 map_owner,epoch,camera,projection,map_model_view,native_preview.load());
             // Map geometry already contains its current view transform. The
             // private projection applies the halfway camera/lens to every map
@@ -2796,7 +2796,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                         map_trace->uniform_delta=std::max(map_trace->uniform_delta,float(std::abs(selected[r][c]-projection[r][c])));
                 }
             } else {
-                selected=midpoint_history.Preview(MM3D::guest_frames.load(),now,
+                selected=midpoint_history.Preview(MM3D::RenderGuestFrames(),now,
                     camera,projection,matches,native_preview.load(),fallback,cpu.CameraContext(),cpu.NativeAiming());
             }
             {
@@ -2806,7 +2806,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                     layer->profile.id="@camera_midpoint";layer->profile.source_top=true;
                     layer->profile.scale=.42f;layer->profile.x=.26f;layer->profile.y=-.26f;
                 }
-                const auto frame=MM3D::guest_frames.load();
+                const auto frame=MM3D::RenderGuestFrames();
                 if(midpoint_target_frame!=frame) {
                     layer->NextFrame(midpoint_background());
                     midpoint_target_frame=frame;
@@ -3581,7 +3581,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                 (unsigned(merger.alpha_blending.blend_equation_rgb.Value())<<8)|
                 (unsigned(merger.alphablend_enable)<<16),u32(merger.depth_color_mask)};
         if(MM3D::CameraMidpoint::TransitionFade(candidate,projection)) {
-            const auto frame=MM3D::guest_frames.load();
+            const auto frame=MM3D::RenderGuestFrames();
             if(midpoint_fade_frame!=frame) {
                 if(const auto it=prompt_layers.find("@camera_midpoint_fade");it!=prompt_layers.end())
                     it->second->NextFrame();
@@ -3625,7 +3625,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             unsigned(regs.texturing.main_config.texture0_enable)|
                 (unsigned(regs.texturing.main_config.texture1_enable)<<1)|
                 (unsigned(regs.texturing.main_config.texture2_enable)<<2),
-            MM3D::guest_frames.load(),midpoint_scene_copies.frame,
+            MM3D::RenderGuestFrames(),midpoint_scene_copies.frame,
             midpoint_scene_copies.addresses[0],midpoint_scene_copies.addresses[1],
             midpoint_scene_copies.addresses[2],midpoint_scene_copies.addresses[3],
             midpoint_scene_copies.padded_destination,u32(regs.texturing.texture0.width),
@@ -3637,7 +3637,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
        !shadow_rendering &&
        using_color_fb && (!use_pause || inventory_owner) &&
        MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight())) {
-        const auto frame=MM3D::guest_frames.load();
+        const auto frame=MM3D::RenderGuestFrames();
         if(midpoint_hud_frame!=frame) {
             midpoint_hud_frame=frame;midpoint_hud_failed=false;
             if(const auto it=prompt_layers.find("@camera_midpoint_hud");it!=prompt_layers.end())
@@ -3756,9 +3756,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             for (unsigned r = 0; r < values.size(); ++r)
                 for (unsigned c = 0; c < 4; ++c)
                     values[r][c] = pica.vs_setup.uniforms.f[r][c].ToFloat32();
-            message_source=MM3D::MessageInterpolation::SourceFor(MM3D::guest_frames.load(),
+            message_source=MM3D::MessageInterpolation::SourceFor(MM3D::RenderGuestFrames(),
                 MM3D::LinkPoseCapture::interpolation_generation.load(),values);
-            message_half = message_history.Apply(MM3D::guest_frames.load(), {
+            message_half = message_history.Apply(MM3D::RenderGuestFrames(), {
                 regs.texturing.texture0.GetPhysicalAddress(),
                 regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
                 MM3D::LinkPoseCapture::interpolation_generation.load()}, values, message_source);
@@ -3791,7 +3791,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         MM3D::ItemSlideInterpolation::Values values{};
         for(unsigned r=0;r<values.size();++r)for(unsigned c=0;c<4;++c)
             values[r][c]=pica.vs_setup.uniforms.f[r][c].ToFloat32();
-        const auto frame=MM3D::guest_frames.load();
+        const auto frame=MM3D::RenderGuestFrames();
         const auto generation=MM3D::LinkPoseCapture::interpolation_generation.load();
         item_slide_half=item_slide_history.Apply(frame,{
             regs.texturing.texture0.GetPhysicalAddress(),
@@ -3831,7 +3831,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             MM3D::FileSelectInterpolation::Values values{};
             for(unsigned r=0;r<values.size();++r)for(unsigned c=0;c<4;++c)
                 values[r][c]=pica.vs_setup.uniforms.f[r][c].ToFloat32();
-            const auto frame=MM3D::guest_frames.load();
+            const auto frame=MM3D::RenderGuestFrames();
             const auto generation=MM3D::LinkPoseCapture::interpolation_generation.load();
             const auto owner=MM3D::FileSelectInterpolation::Owner(frame,generation);
             const bool credits=MM3D::FileSelectInterpolation::CreditsLayout(values,regs.pipeline.num_vertices);
@@ -3868,17 +3868,17 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     }
     std::optional<MM3D::InventoryInterpolation::Pose> inventory_half;
     CpuDraw inventory_cpu_draw{};
-    const bool trace_layout=MM3D::EffectCapture::Recording(MM3D::guest_frames.load()) &&
+    const bool trace_layout=MM3D::EffectCapture::Recording(MM3D::RenderGuestFrames()) &&
         !shadow_rendering && using_color_fb &&
         MM3D::Widescreen::IsTopViewport(wide_viewport.GetWidth(),wide_viewport.GetHeight()) &&
         MM3D::FileSelectInterpolation::Layout(pica.vs_setup.GetProgramCodeHash(),
             pica.vs_setup.GetSwizzleDataHash(),regs.pipeline.num_vertices);
     MM3D::EffectCapture::LayoutReplay layout_trace{
-        .frame=MM3D::guest_frames.load(),.texture=regs.texturing.texture0.GetPhysicalAddress(),
+        .frame=MM3D::RenderGuestFrames(),.texture=regs.texturing.texture0.GetPhysicalAddress(),
         .vertices=regs.pipeline.num_vertices,.owner=message_source?(*message_source)[0]:inventory_owner,
         .flags=(pica.CanReplayCpuVertices()?4u:0u)|(cpu_interpolation?32u:0u)|
             (use_pause?64u:0u)|(succeeded?128u:0u)|(message_source?256u:0u)|(message_half?512u:0u)};
-    const auto banner_owner=MM3D::BannerInterpolation::Owner(MM3D::guest_frames.load(),
+    const auto banner_owner=MM3D::BannerInterpolation::Owner(MM3D::RenderGuestFrames(),
         MM3D::LinkPoseCapture::interpolation_generation.load());
     const auto magic_uv=[&](unsigned row) {
         MM3D::MagicMeterInterpolation::Row result{};
@@ -3918,15 +3918,15 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                 regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
                 MM3D::LinkPoseCapture::interpolation_generation.load(),inventory_owner?inventory_owner:banner_owner};
             if(heart_pulse) {
-                inventory_half=heart_history.Apply(MM3D::guest_frames.load(),
+                inventory_half=heart_history.Apply(MM3D::RenderGuestFrames(),
                     {key[0],key[1],key[2]},values,regs.pipeline.num_vertices,tev);
             } else if(magic_meter) {
-                inventory_half=magic_meter_history.Apply(MM3D::guest_frames.load(),
+                inventory_half=magic_meter_history.Apply(MM3D::RenderGuestFrames(),
                     {key[0],key[1],key[2]},values,tev);
             } else {
                 inventory_half=inventory_owner?
-                    inventory_history.Apply(MM3D::guest_frames.load(),key,values,regs.pipeline.num_vertices,tev):
-                    banner_history.Apply(MM3D::guest_frames.load(),key,values,regs.pipeline.num_vertices,tev);
+                    inventory_history.Apply(MM3D::RenderGuestFrames(),key,values,regs.pipeline.num_vertices,tev):
+                    banner_history.Apply(MM3D::RenderGuestFrames(),key,values,regs.pipeline.num_vertices,tev);
             }
             if(inventory_half) {
                 layout_trace.flags|=2;
@@ -3954,10 +3954,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         }
     }
     if((lens_kind || letterbox_kind) && MM3D::CameraMidpoint::present_60.load() && replay_geometry && succeeded && !use_pause) {
-        if(lens_kind)inventory_half=lens_history.Apply(MM3D::guest_frames.load(),
+        if(lens_kind)inventory_half=lens_history.Apply(MM3D::RenderGuestFrames(),
             {regs.texturing.texture0.GetPhysicalAddress(),regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
              MM3D::LinkPoseCapture::interpolation_generation.load()},*lens_kind,lens_values);
-        else inventory_half=letterbox_history.Apply(MM3D::guest_frames.load(),
+        else inventory_half=letterbox_history.Apply(MM3D::RenderGuestFrames(),
             {regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
              MM3D::LinkPoseCapture::interpolation_generation.load()},*letterbox_kind,lens_values);
         if(MM3D::CameraMidpoint::native_preview.load())inventory_half.reset();
@@ -3985,7 +3985,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             }
             for(unsigned c=0;c<2;++c)sample.vertices[i].uv[c]=vertex_batch[i].tex_coord0[c];
         }
-        const auto half=glare_cpu_history.Apply(MM3D::guest_frames.load(),
+        const auto half=glare_cpu_history.Apply(MM3D::RenderGuestFrames(),
             {regs.texturing.texture0.GetPhysicalAddress(),regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
              MM3D::CameraMidpoint::generation.load()},sample);
         if(half && !MM3D::CameraMidpoint::native_preview.load()) {
@@ -4012,7 +4012,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         const bool scene_background=match.id=="@camera_midpoint";
         const bool midpoint_ui=scene_background || match.id=="@camera_midpoint_hud";
         MM3D::InterpolationPerformance::Scope performance_overlay{MM3D::InterpolationPerformance::Part::Replay,midpoint_ui};
-        const bool stencil_scene=scene_background && midpoint_stencil_frame==MM3D::guest_frames.load();
+        const bool stencil_scene=scene_background && midpoint_stencil_frame==MM3D::RenderGuestFrames();
         // Sun glare uses source-alpha additive color. Keep it in the ordered
         // HUD replay, with emission but no additional coverage of the world.
         const auto& texture_units=regs.texturing.main_config;
@@ -4037,7 +4037,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             if(glare_trace_session!=session) {
                 glare_trace_session=session;glare_trace_samples=0;glare_trace_frame=0;
             }
-            const auto frame=MM3D::guest_frames.load();
+            const auto frame=MM3D::RenderGuestFrames();
             if(glare_trace_frame!=frame && glare_trace_samples<120) {
                 glare_trace_frame=frame;++glare_trace_samples;
                 const auto& attributes=regs.pipeline.vertex_attributes;
@@ -4082,8 +4082,8 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             }
             auto& prompt_layer = prompt_layers[match.id];
             if (!prompt_layer) prompt_layer = std::make_unique<MM3D::PromptLayer>(instance, scheduler, renderpass_cache,midpoint_ui);
-            if(scene_background && midpoint_target_frame!=MM3D::guest_frames.load()) {
-                prompt_layer->NextFrame(midpoint_background());midpoint_target_frame=MM3D::guest_frames.load();
+            if(scene_background && midpoint_target_frame!=MM3D::RenderGuestFrames()) {
+                prompt_layer->NextFrame(midpoint_background());midpoint_target_frame=MM3D::RenderGuestFrames();
                 midpoint_frame_interpolated=false;
             }
             if(scene_background) {
@@ -4138,9 +4138,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             const auto depth_compare=regs.framebuffer.output_merger.depth_test_func.Value();
             using CF=Pica::FramebufferRegs::CompareFunc;
             const bool reverse_depth=depth_compare==CF::GreaterThan || depth_compare==CF::GreaterThanOrEqual;
-            const bool reset_title_depth=title_depth && midpoint_title_depth_frame!=MM3D::guest_frames.load();
+            const bool reset_title_depth=title_depth && midpoint_title_depth_frame!=MM3D::RenderGuestFrames();
             if (prompt_layer->Begin(w, h,reverse_depth?0.f:1.f,reset_title_depth)) {
-                if(title_depth)midpoint_title_depth_frame=MM3D::guest_frames.load();
+                if(title_depth)midpoint_title_depth_frame=MM3D::RenderGuestFrames();
                 const auto saved = pipeline_info;
                 pipeline_info.dynamic_info.viewport = {viewport.x,viewport.y,
                     viewport.x+viewport.width,viewport.y+viewport.height};
@@ -4176,7 +4176,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                         for(unsigned r=11;r<10+4*(regs.pipeline.num_vertices/6);r+=4) {
                             if(inventory_half->rows[r] && std::abs(inventory_half->values[r][0]-
                                 pica.vs_setup.uniforms.f[r][0].ToFloat32())>1.f) {
-                                MM3D::CameraMidpoint::capture_menu_motion_frame=MM3D::guest_frames.load();
+                                MM3D::CameraMidpoint::capture_menu_motion_frame=MM3D::RenderGuestFrames();
                                 break;
                             }
                         }
@@ -4942,10 +4942,10 @@ bool RasterizerVulkan::AccelerateDisplayTransfer(const Pica::DisplayTransferConf
             stamp=now;
             LOG_INFO(Render_Vulkan,"Interpolation shrink DisplayTransfer: success={} input={:08x} output={:08x} frame={} source_frame={} source={:08x}",
                 result,config.GetPhysicalInputAddress(),config.GetPhysicalOutputAddress(),
-                MM3D::guest_frames.load(),midpoint_scene_copies.frame,midpoint_scene_copies.addresses[0]);
+                MM3D::RenderGuestFrames(),midpoint_scene_copies.frame,midpoint_scene_copies.addresses[0]);
         }
     }
-    midpoint_scene_copies.Transfer(MM3D::guest_frames.load(),
+    midpoint_scene_copies.Transfer(MM3D::RenderGuestFrames(),
         result?config.GetPhysicalInputAddress():0,config.GetPhysicalOutputAddress());
 #endif
     return result;
@@ -4966,13 +4966,13 @@ bool RasterizerVulkan::AccelerateTextureCopy(const Pica::DisplayTransferConfig& 
             stamp=now;
             LOG_INFO(Render_Vulkan,"Interpolation shrink TextureCopy: success={} input={:08x} output={:08x} frame={} source_frame={} source={:08x} size={} input_width={} input_gap={} output_width={} output_gap={}",
                 result,config.GetPhysicalInputAddress(),config.GetPhysicalOutputAddress(),
-                MM3D::guest_frames.load(),midpoint_scene_copies.frame,midpoint_scene_copies.addresses[0],
+                MM3D::RenderGuestFrames(),midpoint_scene_copies.frame,midpoint_scene_copies.addresses[0],
                 config.texture_copy.size&~15U,u32(config.texture_copy.input_width)*16,
                 u32(config.texture_copy.input_gap)*16,u32(config.texture_copy.output_width)*16,
                 u32(config.texture_copy.output_gap)*16);
         }
     }
-    midpoint_scene_copies.TextureTransfer(MM3D::guest_frames.load(),
+    midpoint_scene_copies.TextureTransfer(MM3D::RenderGuestFrames(),
         config.GetPhysicalInputAddress(),config.GetPhysicalOutputAddress(),
         config.texture_copy.size&~15U,config.texture_copy.input_width*16,
         config.texture_copy.input_gap*16,config.texture_copy.output_width*16,
@@ -4985,9 +4985,9 @@ bool RasterizerVulkan::AccelerateFill(const Pica::MemoryFillConfig& config) {
 #ifdef ENABLE_MM3D_PRESENTATION
     midpoint_scene_copies.InvalidatePadded(config.GetStartAddress(),config.GetEndAddress());
     if(MM3D::CameraMidpoint::enabled.load())
-        midpoint_color_clears.Observe(MM3D::guest_frames.load(),config.GetStartAddress(),
+        midpoint_color_clears.Observe(MM3D::RenderGuestFrames(),config.GetStartAddress(),
             config.GetEndAddress(),config.value_32bit,config.fill_32bit?4u:config.fill_24bit?3u:2u);
-    MM3D::EffectCapture::ObserveFill({.frame=MM3D::guest_frames.load(),
+    MM3D::EffectCapture::ObserveFill({.frame=MM3D::RenderGuestFrames(),
         .start=config.GetStartAddress(),.end=config.GetEndAddress(),.value=config.value_32bit,
         .bytes=config.fill_32bit?4u:config.fill_24bit?3u:2u});
 #endif

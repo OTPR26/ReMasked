@@ -371,8 +371,11 @@ void Swapchain::SetSurfaceProperties() {
 
     // Where the panel lies turned, the images are made the way it lies and what is drawn
     // into them is turned instead (see GetPreRotation). Otherwise upright if possible.
+    // With MM3D presentation enabled, keep identity transform when supported so the ImGui
+    // overlay (FPS counter, menus, touch coordinates) renders upright in landscape.
     transform = vk::SurfaceTransformFlagBitsKHR::eIdentity;
     pre_rotation = 0;
+#ifndef ENABLE_MM3D_PRESENTATION
     if (capabilities.currentTransform == vk::SurfaceTransformFlagBitsKHR::eRotate90) {
         pre_rotation = 90;
     } else if (capabilities.currentTransform == vk::SurfaceTransformFlagBitsKHR::eRotate180) {
@@ -380,6 +383,7 @@ void Swapchain::SetSurfaceProperties() {
     } else if (capabilities.currentTransform == vk::SurfaceTransformFlagBitsKHR::eRotate270) {
         pre_rotation = 270;
     }
+#endif
     if (pre_rotation != 0) {
         transform = capabilities.currentTransform;
         if (pre_rotation != 180) {

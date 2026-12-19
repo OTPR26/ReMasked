@@ -18,17 +18,36 @@ inline std::atomic<std::uint64_t> guest_frames{0};
 // Emulated time at the completed top-screen buffer swap, not host presentation
 // time. GPU waits must not make a 30 Hz guest look like it changed update rate.
 inline std::atomic<std::int64_t> guest_frame_time_us{-1};
+// Decoder-ordered frame counter for async GPU decoding (matches the frame being
+// executed on GpuDecoder instead of jumping ahead when the CPU queues a swap).
+inline std::atomic<std::uint64_t> render_guest_frames{0};
+inline std::atomic<std::int64_t> render_guest_frame_time_us{-1};
 inline std::atomic<unsigned> inspection_step_count{2};
 inline std::atomic<std::uint64_t> host_present_attempts{0};
 inline std::atomic<bool> overlay_visible{false};
 inline std::atomic<bool> presentation_available{false};
-inline void OnGuestFrame(std::int64_t time_us=-1) {
+inline std::uint64_t RenderGuestFrames() noexcept {
+    return render_guest_frames.load(std::memory_order_relaxed);
+}
+inline std::int64_t RenderGuestFrameTimeUs() noexcept {
+    return render_guest_frame_time_us.load(std::memory_order_relaxed);
+}
+inline void SetRenderGuestFrame(std::uint64_t frame, std::int64_t time_us = -1) noexcept {
+    render_guest_frame_time_us.store(time_us, std::memory_order_relaxed);
+    render_guest_frames.store(frame, std::memory_order_relaxed);
+}
+inline void OnGuestFrame(std::int64_t time_us = -1, bool update_render = true) {
     guest_frame_time_us.store(time_us, std::memory_order_relaxed);
-    guest_frames.fetch_add(1, std::memory_order_relaxed);
+    const auto next = guest_frames.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (update_render) {
+        SetRenderGuestFrame(next, time_us);
+    }
 }
 inline void ResetGuestFrames() {
     guest_frames.store(0, std::memory_order_relaxed);
     guest_frame_time_us.store(-1, std::memory_order_relaxed);
+    render_guest_frames.store(0, std::memory_order_relaxed);
+    render_guest_frame_time_us.store(-1, std::memory_order_relaxed);
 }
 inline bool ToggleOverlay() {
     if (!presentation_available.load()) return false;
