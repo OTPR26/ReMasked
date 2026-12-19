@@ -1752,7 +1752,7 @@ JNIEXPORT jlongArray JNICALL Java_org_citra_citra_1emu_NativeLibrary_dekuiTextur
     auto result=env->NewLongArray(2);env->SetLongArrayRegion(result,0,2,hashes);return result;
 }
 
-void Java_org_citra_citra_1emu_NativeLibrary_requestLowRamMode(JNIEnv*, jclass, jboolean enabled) {
+JNIEXPORT void JNICALL Java_org_citra_citra_1emu_NativeLibrary_requestLowRamMode(JNIEnv*, jclass, jboolean enabled) {
 #ifdef ENABLE_MM3D_PRESENTATION
     MM3D::MemoryPolicy::SetLowRamMode(enabled == JNI_TRUE);
 #else
