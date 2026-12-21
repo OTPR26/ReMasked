@@ -163,6 +163,8 @@ def build_app(app, staging, core_library, molten, version, platform="ios", libre
             run("xcrun", "lipo", vk_source/name, "-thin", "arm64", "-output", vk/name)
         else:
             shutil.copy2(vk_source/name, vk/name)
+    if television:
+        shutil.copyfile(Path(__file__).with_name("tvos-memory.entitlements"), app/"tvos-memory.entitlements")
     icons = stage_tv_branding(app, staging) if television else stage_branding(app, staging)
     cloud = {} if television else {"NSUbiquitousContainers": {cloud_container: {
               "NSUbiquitousContainerIsDocumentScopePublic":True,
@@ -222,6 +224,7 @@ def export_unsigned(app, destination, platform="ios"):
                  *(f"ReMaskedIcon{i}.png" for i in range(5))}
     resources.update(european_setup_files())
     if platform == "tvos":
+        resources.add("tvos-memory.entitlements")
         resources -= {"AppIcon60x60@2x.png", "AppIcon76x76@2x~ipad.png"}
         host = app/"ReMaskedAzahar"
         if b"CloudKit.framework" in output("otool", "-L", host):

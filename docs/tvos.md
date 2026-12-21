@@ -12,6 +12,8 @@ REMASKED_APPLE_PLATFORM=tvos bash tools/mm3d/ios/build-ci.sh
 
 It creates an unsigned `Majora-ReMasked-<version>-tvOS-arm64-Unsigned.ipa` under `artifacts`. Sign the app and its embedded frameworks for your paired Apple TV using your own development team and a provisioning profile for the app's bundle identifier. The unsigned build uses `org.remasked.majora.tvos`, local saves, and the five standard ReMasked Home Screen icon choices. The bundle includes no ROM, save files, optional texture packs, or iCloud configuration.
 
+For the expanded HD texture cache on the 2026 Apple TV 4K running tvOS 27.3 or later, enable **Increased Memory Limit** for your app identifier and use a provisioning profile that grants it. Include the boolean entitlement from the bundled `tvos-memory.entitlements` when signing the app. The cache adjusts to the memory available to the running process. Older models keep their existing cache budgets.
+
 ## Transfer a cartridge from your Mac
 
 Open the signed app once so it creates its data directory. Transfer a locally supplied decrypted cartridge to the paired Apple TV. Replace the device, app identifier, and file path with those for your installation:
