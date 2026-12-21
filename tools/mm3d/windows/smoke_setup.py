@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -18,6 +19,16 @@ def check(package):
             raise RuntimeError('Missing Qt6Network.dll required for 120 FPS patch download')
         if not any((root / 'plugins/tls').glob('*.dll')):
             raise RuntimeError('Missing Qt TLS backend plugin under plugins/tls')
+        exe = root / 'Majora-ReMasked.exe'
+        if shutil.which('dumpbin'):
+            inspect_imports = ['dumpbin', '/imports', str(exe)]
+        else:
+            inspect_imports = ['objdump', '-p', str(exe)]
+        imports = subprocess.check_output(inspect_imports, text=True, errors='replace')
+        if 'kernel32.dll' not in imports.lower():
+            raise RuntimeError('Could not identify the packaged executable import table')
+        if 'shgetpropertystoreforwindow' in imports.lower():
+            raise RuntimeError('Optional taskbar API is a load-time dependency of the packaged executable')
         env = os.environ.copy()
         env['PATH'] = str(Path(os.environ['SystemRoot']) / 'System32')
         subprocess.run([str(root / 'Majora-ReMasked.exe'), '--version'],

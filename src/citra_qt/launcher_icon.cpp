@@ -192,12 +192,18 @@ void ApplyWindows(const QString& icon_path) {
     SetCurrentProcessExplicitAppUserModelID(AppId);
     const auto application = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     const QString icon = QDir::toNativeSeparators(icon_path) + QStringLiteral(",0");
+    // Some MinGW import libraries bind this optional Shell API to propsys.dll.
+    // Shell32 is already loaded by the direct Shell API calls above.
+    static const auto get_window_store = reinterpret_cast<decltype(&SHGetPropertyStoreForWindow)>(
+        GetProcAddress(GetModuleHandleW(L"shell32.dll"), "SHGetPropertyStoreForWindow"));
     for (auto* widget : QApplication::topLevelWidgets()) {
+        if (!get_window_store)
+            break;
         if (widget->windowType() != Qt::Window && widget->windowType() != Qt::Dialog)
             continue;
         IPropertyStore* raw_store = nullptr;
-        if (FAILED(SHGetPropertyStoreForWindow(reinterpret_cast<HWND>(widget->winId()),
-                                              IID_PPV_ARGS(&raw_store))))
+        if (FAILED(get_window_store(reinterpret_cast<HWND>(widget->winId()),
+                                    IID_PPV_ARGS(&raw_store))))
             continue;
         ComPtr<IPropertyStore> store(raw_store);
         // Set relaunch details before the ID, which tells the taskbar to refresh.
