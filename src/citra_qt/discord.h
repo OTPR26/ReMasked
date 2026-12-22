@@ -19,7 +19,7 @@ public:
     ~NullImpl() = default;
 
     void Pause() override {}
-    void Update(bool is_powered_on) override {}
+    void Update(bool) override {}
 };
 
 } // namespace DiscordRPC

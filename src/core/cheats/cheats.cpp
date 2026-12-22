@@ -10,6 +10,9 @@
 #include "core/cheats/gateway_cheat.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#ifdef ENABLE_REMASKED_DISCORD
+#include "mm3d/presence_state.h"
+#endif
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "core/memory.h"
 #include "core/hle/kernel/process.h"
@@ -32,6 +35,9 @@ CheatEngine::~CheatEngine() {
 
 void CheatEngine::Connect(u32 process_id) {
     this->process_id = process_id;
+#ifdef ENABLE_REMASKED_DISCORD
+    MM3D::Presence::Reset();
+#endif
 #ifdef ENABLE_MM3D_PRESENTATION
     MM3D::SimpleCheats::Reset();
 #endif
@@ -119,6 +125,10 @@ void CheatEngine::RunCallback([[maybe_unused]] std::uintptr_t user_data, s64 cyc
             std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(process,at);}
             void Write(u32 at,u32 value){memory.Write32(process,at,value);}
         } guest{system.Memory(),*process};
+#ifdef ENABLE_REMASKED_DISCORD
+        MM3D::Presence::Publish(MM3D::Presence::Read(
+            guest, process->codeset ? process->codeset->program_id : 0));
+#endif
         MM3D::SimpleCheats::Tick(guest,process->codeset&&process->codeset->program_id==0x0004000000125500ULL);
     } else MM3D::SimpleCheats::Reset();
 #endif

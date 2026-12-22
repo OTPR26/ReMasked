@@ -67,9 +67,10 @@ namespace Camera {
 class QtMultimediaCameraHandlerFactory;
 }
 
-#ifdef ENABLE_DISCORD_RPC
+#if defined(ENABLE_DISCORD_RPC) || defined(ENABLE_REMASKED_DISCORD)
 namespace DiscordRPC {
 class DiscordInterface;
+class ReMasked;
 }
 #endif
 
@@ -112,6 +113,9 @@ public:
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
 #ifdef ENABLE_DISCORD_RPC
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;
+#endif
+#ifdef ENABLE_REMASKED_DISCORD
+    std::unique_ptr<DiscordRPC::ReMasked> remasked_discord;
 #endif
 
     bool DropAction(QDropEvent* event);

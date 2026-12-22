@@ -37,6 +37,9 @@
 #include <fmt/ranges.h>
 #include "core/file_sys/patch.h"
 #include "mm3d/high_refresh.h"
+#ifdef ENABLE_REMASKED_DISCORD
+#include "mm3d/presence_state.h"
+#endif
 #include "video_core/gpu.h"
 
 namespace MM3D {
@@ -192,14 +195,21 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
             return patch_result;
 
 #ifdef ENABLE_MM3D_PRESENTATION
+        constexpr auto restoration_digest =
+            "4f37a8158551d2175657eccd9748cf664d0f2f268754b9212e53ebbc5d2bdb7a";
+#ifdef ENABLE_REMASKED_DISCORD
+        if (program_id == MM3D::RomRegion::EUR) {
+            MM3D::Presence::european_binary_matches.store(
+                MM3D::Digest(code.data(), code.size()) == restoration_digest);
+        }
+#endif
         if (program_id == 0x0004000000125500ULL && MM3D::high_refresh_requested.load()) {
             // Validate the resulting executable after the normal Restoration BPS has run.
             // Other mods, even those using the same title ID, can move the hook sites.
             const auto& exheader = overlay_ncch->exheader_header;
             if (MM3D::Digest(reinterpret_cast<const u8*>(&exheader), sizeof(exheader)) !=
                     "8ec1b20a0704b623e457edea53eaf483ab151915704e84c45ea142908d005fab" ||
-                MM3D::Digest(code.data(), code.size()) !=
-                    "4f37a8158551d2175657eccd9748cf664d0f2f268754b9212e53ebbc5d2bdb7a") {
+                MM3D::Digest(code.data(), code.size()) != restoration_digest) {
                 LOG_ERROR(Loader, "120 FPS requires the ReMasked USA Rev 1 Restoration executable");
                 return ResultStatus::ErrorPatches;
             }

@@ -148,6 +148,9 @@ inline bool Combo(const char* label,int* v,const char* items,int height=-1) {
 
 inline constexpr const char* Pages[]={"General","Controls","Touch","Graphics","Audio","HUD",
     "Difficulty","Restoration Fixes","Quality of life","Models","About",
+#ifdef ENABLE_REMASKED_DISCORD
+    "Discord Rich Presence",
+#endif
 #if defined(ENABLE_MM3D_GAME_FOLDER) && defined(__APPLE__)
     "Data",
 #endif
@@ -158,6 +161,9 @@ inline constexpr const char* Descriptions[]={
     "Sound, music and volume.","Adjust the HUD while keeping your chosen layout.",
     "Damage, healing and world rules.","Classic saving and other gameplay fixes.",
     "Small changes for a more comfortable adventure.","Optional character and equipment models.","About Majora ReMasked and its contributors.",
+#ifdef ENABLE_REMASKED_DISCORD
+    "Share your adventure with Discord.",
+#endif
 #if defined(ENABLE_MM3D_GAME_FOLDER) && defined(__APPLE__)
     "Sync saves with ReMasked on iPhone.",
 #endif
