@@ -528,7 +528,7 @@ GMainWindow::GMainWindow(Core::System& system_)
     settings_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
     connect(settings_action, &QAction::triggered, this, [this] {
         if (emulation_running)
-            MM3D::ToggleOverlayView(true);
+            MM3D::AndroidMenu::Request(MM3D::AndroidMenu::DesktopSettings);
         else if (!desktop_launching)
             MM3D::DesktopFrontend::Settings(this, false);
     });
@@ -1143,11 +1143,20 @@ bool GApplicationEventFilter::eventFilter(QObject* object, QEvent* event) {
     const bool keyboard_event = event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease;
     const bool editor_focused = MM3D::text_input_active.load() && !QApplication::activeModalWidget();
 #ifdef ENABLE_MM3D_GAME_FOLDER
+    if(MM3D::DesktopFrontend::SettingsOpen() && !QApplication::activeModalWidget() &&
+       (keyboard_event || event->type()==QEvent::ShortcutOverride)) {
+        auto* key=static_cast<QKeyEvent*>(event);
+        if((key->key()==Qt::Key_Comma && key->modifiers()==Qt::ControlModifier) || key->key()==Qt::Key_F1) {
+            if(event->type()==QEvent::KeyPress && !key->isAutoRepeat()) MM3D::DesktopFrontend::CloseSettings();
+            event->accept();return true;
+        }
+        return QObject::eventFilter(object,event);
+    }
     if(MM3D::presentation_available.load()&&!QApplication::activeModalWidget()&&
        (keyboard_event||event->type()==QEvent::ShortcutOverride)) {
         auto* key=static_cast<QKeyEvent*>(event);
         if(key->key()==Qt::Key_Comma&&key->modifiers()==Qt::ControlModifier){
-            if(event->type()==QEvent::KeyPress&&!key->isAutoRepeat())MM3D::ToggleOverlayView(true);
+            if(event->type()==QEvent::KeyPress&&!key->isAutoRepeat())MM3D::AndroidMenu::Request(MM3D::AndroidMenu::DesktopSettings);
             event->accept();return true;
         }
         if(key->key()==Qt::Key_Escape&&MM3D::overlay_visible.load()){
@@ -1182,6 +1191,10 @@ bool GApplicationEventFilter::eventFilter(QObject* object, QEvent* event) {
         case Qt::Key_Delete: mapped = ImGuiKey_Delete; break;
         case Qt::Key_Left: mapped = ImGuiKey_LeftArrow; break;
         case Qt::Key_Right: mapped = ImGuiKey_RightArrow; break;
+        case Qt::Key_PageUp: mapped = ImGuiKey_PageUp; break;
+        case Qt::Key_PageDown: mapped = ImGuiKey_PageDown; break;
+        case Qt::Key_Up: mapped = ImGuiKey_UpArrow; break;
+        case Qt::Key_Down: mapped = ImGuiKey_DownArrow; break;
         case Qt::Key_Home: mapped = ImGuiKey_Home; break;
         case Qt::Key_End: mapped = ImGuiKey_End; break;
         case Qt::Key_Return: case Qt::Key_Enter: mapped = ImGuiKey_Enter; break;
@@ -1359,11 +1372,35 @@ void GMainWindow::ConnectWidgetEvents() {
             (MM3D::overlay_visible.load() || !MM3D::MouseLook::enabled.load(std::memory_order_relaxed))) {
             render_window->ReleaseMouseLook();
         }
+        if(MM3D::DesktopFrontend::SettingsOpen()) return;
         MM3D::DesktopFrontend::RuntimeInput();
         const int menu_action=MM3D::AndroidMenu::pending.exchange(0);
         if(menu_action && !QApplication::activeModalWidget()) {
             const int action=menu_action>>16;const unsigned value=menu_action&65535;
-            if(action==MM3D::AndroidMenu::Bind||action==MM3D::AndroidMenu::ClearBind){
+            if(action==MM3D::AndroidMenu::DesktopSettings || action==MM3D::AndroidMenu::SaveEditor || action==MM3D::AndroidMenu::ProgressTracker) {
+                if(!emu_thread) return;
+                const bool resume=emu_thread->IsRunning();
+                if(resume) { emu_thread->SetRunning(false); if(system.frame_limiter.IsFrameAdvancing()) system.frame_limiter.AdvanceFrame(); }
+                auto* pausedThread=emu_thread.get();
+                auto* poll=new QTimer(this);
+                auto limit=std::make_shared<QElapsedTimer>();limit->start();
+                connect(poll,&QTimer::timeout,this,[this,poll,limit,pausedThread,resume,action] {
+                    if(!emu_thread || emu_thread.get()!=pausedThread || !emulation_running) {poll->stop();poll->deleteLater();return;}
+                    if(!emu_thread->AtPauseBoundary() && limit->elapsed()<3000) return;
+                    poll->stop();poll->deleteLater();
+                    auto restore=[this,pausedThread,resume] {
+                        if(resume && emu_thread.get()==pausedThread && emulation_running)
+                            emu_thread->SetRunning(true);
+                    };
+                    if(emu_thread->AtPauseBoundary()) {
+                        MM3D::DesktopFrontend::OpenGameSettings(render_window,action,restore);
+                    } else {
+                        restore();
+                        QMessageBox::warning(this,tr("Save editor"),tr("The game is still busy. Try again after the transition."));
+                    }
+                });
+                poll->start(10);
+            } else if(action==MM3D::AndroidMenu::Bind||action==MM3D::AndroidMenu::ClearBind){
                 config->Save();
                 if(MM3D::DesktopImport::CaptureBinding(this,value,action==MM3D::AndroidMenu::ClearBind)){
                     config->Reload();system.ApplySettings();
@@ -2067,6 +2104,9 @@ void GMainWindow::BootGame(const QString& filename) {
     connect(secondary_window, &GRenderWindow::Closed, this, &GMainWindow::OnStopGame);
     connect(secondary_window, &GRenderWindow::MouseActivity, this, &GMainWindow::OnMouseActivity);
 
+#ifndef ENABLE_MM3D_GAME_FOLDER
+    // The packaged interface does not expose the debugger. Waiting for hidden
+    // debugger widgets while closing Settings can deadlock game shutdown.
     // BlockingQueuedConnection is important here, it makes sure we've finished refreshing our views
     // before the CPU continues
     connect(emu_thread.get(), &EmuThread::DebugModeEntered, registersWidget,
@@ -2077,6 +2117,7 @@ void GMainWindow::BootGame(const QString& filename) {
             &RegistersWidget::OnDebugModeLeft, Qt::BlockingQueuedConnection);
     connect(emu_thread.get(), &EmuThread::DebugModeLeft, waitTreeWidget,
             &WaitTreeWidget::OnDebugModeLeft, Qt::BlockingQueuedConnection);
+#endif
 
     connect(emu_thread.get(), &EmuThread::SwitchDiskResources, this,
             &GMainWindow::OnSwitchDiskResources, Qt::QueuedConnection);
@@ -2106,9 +2147,13 @@ void GMainWindow::BootGame(const QString& filename) {
 #endif
 
     emulation_running = true;
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    ui->action_Fullscreen->setChecked(isFullScreen());
+#else
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     }
+#endif
 
     OnResumeGame(true);
 }
@@ -2118,9 +2163,13 @@ void GMainWindow::ShutdownGame() {
         return;
     }
 
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    MM3D::DesktopFrontend::CloseSettings();
+#else
     if (ui->action_Fullscreen->isChecked()) {
         HideFullscreen();
     }
+#endif
 
     auto video_dumper = system.GetVideoDumper();
     if (video_dumper && video_dumper->IsDumping()) {

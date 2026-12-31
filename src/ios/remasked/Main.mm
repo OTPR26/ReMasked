@@ -300,6 +300,7 @@ static GCController* gameplayController() {
 }
 
 namespace Menu = Oot3dNativeGame::Menu;
+#include "AppleSaveTools.h"
 
 static std::optional<Menu::Input> menuControllerInput() {
     GCExtendedGamepad* pad = gameplayController().extendedGamepad;
@@ -1442,7 +1443,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
             audioPlayer = nil;
             audioEngine = nil;
             video.waitIdle();
-            retro_unload_game();
+            { remasked_save_bookmark(-1); retro_unload_game(); }
             retro_deinit();
             video.stop();
             hardware = {};
@@ -1917,7 +1918,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     const retro_game_info game{ self.rom.fileSystemRepresentation,nullptr,0,nullptr };
     const bool loaded = retro_load_game(&game);
     if (!loaded || (!software && (!hardware.context_reset || !video.start(negotiation)))) {
-        if (loaded) retro_unload_game();
+        if (loaded) { remasked_save_bookmark(-1); retro_unload_game(); }
         retro_deinit();
         video.stop();
         self.status.text = coreMessage.empty() ? @"Azahar could not start the renderer" : @(coreMessage.c_str());
@@ -1989,6 +1990,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
                 [host offerCloudSaveReload];
             }
         }];
+    panel.trackerCartridge=self.rom;
     if (self.live) [panel setControllerCloseBinding:settingsBindingPressed initiallyHeld:settingsBindingPressed()];
     panel.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:panel animated:NO completion:nil];
@@ -2769,13 +2771,98 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     cheatsTab.Rows.push_back(action("Turn off all infinite cheats", "", [] {
         remasked_set_continuous_cheat(-1, false);
     }));
-    for (auto* tab : {&generalTab, &controlsTab,
-#if !TARGET_OS_TV
-                      &touchTab,
+    auto group = [&](const char* title, std::initializer_list<Menu::Tab*> sections) {
+        Menu::Tab combined{title, {}};
+        for (auto* section : sections) {
+            if (section->Rows.empty()) continue;
+            if (section->Title != title) combined.Rows.push_back(heading(section->Title.c_str()));
+            for (auto& row : section->Rows) combined.Rows.push_back(std::move(row));
+        }
+        document.Tabs.push_back(std::move(combined));
+    };
+    generalTab.Rows.push_back(heading("Accessibility"));
+    generalTab.Rows.push_back(PreferenceToggle("HighContrast", "High-contrast Settings", false, []{}));
+    generalTab.Rows.push_back(PreferenceToggle("LowHealthBeepOff", "Disable low-heart beeping", false, settingsChanged));
+    generalTab.Rows.push_back(PreferenceToggle("TatlRemindersOff", "Disable Tatl reminders", false, settingsChanged));
+    group("General", {&generalTab, &dataTab, &aboutTab});
+    group("Graphics", {&graphicsTab, &hudTab});
+    group("Audio", {&audioTab});
+#if TARGET_OS_TV
+    group("Controls", {&controlsTab});
+#else
+    group("Controls", {&controlsTab, &touchTab});
 #endif
-                      &graphicsTab, &modelsTab, &audioTab,
-                      &hudTab, &restoration, &qualityTab, &cheatsTab, &difficulty, &dataTab, &aboutTab})
-        document.Tabs.push_back(std::move(*tab));
+    group("Gameplay", {&restoration, &qualityTab, &difficulty});
+    group("Mods", {&modelsTab});
+    Menu::Tab editor{"Editor", {}}, progress{"Progress", {}};
+    if (!EuropeanPreview) {
+#if TARGET_OS_TV
+        if (!self.live
+#if defined(REMASKED_TV_CLOUD_CONTAINER)
+            && !ReMaskedTVCloudBusy() && !ReMaskedTVCloudConflict()
+#endif
+        ) [self restoreLocalSaves];
+#endif
+        auto session=std::make_shared<AppleSave::Session>(self.saveDirectory,self.live);
+        auto idle=[self]{
+#if TARGET_OS_TV && defined(REMASKED_TV_CLOUD_CONTAINER)
+            if (ReMaskedTVCloudBusy() || ReMaskedTVCloudConflict()) return false;
+#endif
+            return !self.live && !self.syncingDrive;
+        };
+        AppleSave::populate(editor,progress,session,[self,session,idle]{
+            NSString* file=[NSString stringWithFormat:@"File %d",session->slot+1];
+            UIAlertController* dialog=[UIAlertController alertControllerWithTitle:
+                [NSString stringWithFormat:@"Overwrite %@ with these edits?",file]
+                message:@"Changing quest items or dungeon progress can affect story events." preferredStyle:UIAlertControllerStyleAlert];
+            UIAlertAction* cancel=[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
+            [dialog addAction:cancel];
+            [dialog addAction:[UIAlertAction actionWithTitle:[@"Overwrite " stringByAppendingString:file]
+                style:UIAlertActionStyleDestructive handler:^(UIAlertAction*){
+                    if (!idle() || !session->commit()) {
+                        [self settingsNotice:@"The file changed or is unavailable. Reopen the Editor before applying changes."];
+                    } else {
+#if TARGET_OS_TV
+                        [self backUpLocalSaves];
+#else
+                        if (Preference("ICloudDriveEnabled",1)) [self syncDrive:ReMaskedDrive::Content::AzaharSaves resolution:ReMaskedDrive::Resolution::Ask showResult:NO];
+#endif
+                    }
+                    [(ReMaskedSettingsPanel*)self.presentedViewController refreshSettings];
+                }]];
+            dialog.preferredAction=cancel;
+            [self.presentedViewController presentViewController:dialog animated:YES completion:nil];
+        },idle);
+        for(auto& row:editor.Rows) if(row.Key=="Stats & meters")
+            row.DynamicText=[session] {
+                return std::string(session->live?"Editing active File ":"Editing File ")+std::to_string(session->slot+1)+(session->live?". Save in game to keep edits.":". Apply changes under Save file.");
+            };
+    } else {
+        for(auto* tab:{&editor,&progress}) tab->Rows.push_back(info("Save format","The editor and tracker currently support USA Rev 1."));
+    }
+    Menu::Tab editorGroups{"Editor",{}};
+    editorGroups.Rows.push_back(heading("Live cheats"));
+    auto cheatGroup=action("Gameplay cheats","",[]{});
+    cheatGroup.Children=std::move(cheatsTab.Rows);
+    editorGroups.Rows.push_back(std::move(cheatGroup));
+    editorGroups.Rows.push_back(heading("Save editor"));
+    Menu::Row* section=nullptr;
+    const char* warning=self.live ?
+        "Edits take effect immediately. Save in game to keep them, or quit without saving to discard them. Changing quest items or dungeon progress can affect story events." :
+        "Applying changes overwrites the selected save file. Changing quest items or dungeon progress can affect story events.";
+    for(auto& row:editor.Rows) {
+        bool temple=std::find_if(std::begin(AppleSave::temples),std::end(AppleSave::temples),[&](auto name){return row.Key==name;})!=std::end(AppleSave::temples);
+        if(row.Kind==Menu::RowKind::Heading && !temple) {
+            if(row.Key=="Warp & position") editorGroups.Rows.push_back(heading("Utilities"));
+            auto parent=action(row.Key.c_str(),"",[]{});
+            parent.DynamicText=std::move(row.DynamicText);
+            parent.Children.push_back(info(warning,""));
+            editorGroups.Rows.push_back(std::move(parent));section=&editorGroups.Rows.back();
+        } else if(section) section->Children.push_back(std::move(row));
+        else editorGroups.Rows.push_back(std::move(row));
+    }
+    group("Editor",{&editorGroups});
+    group("Progress", {&progress});
     return document;
 }
 

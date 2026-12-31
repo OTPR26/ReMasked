@@ -16,3 +16,4 @@ NSString* PrepareAppleROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL
 
 // Refreshes only recognized ReMasked HUD artwork before the core loads it.
 void RefreshInstalledHudButtons(NSURL* dataRoot, NSURL* resources);
+NSData* ReMaskedTrackerPixels(NSURL* cartridge);

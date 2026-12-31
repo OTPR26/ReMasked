@@ -1,3 +1,4 @@
+#include "mm3d/android_menu.h"
 // Copyright 2015-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
@@ -269,7 +270,7 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
                 // The minimap shortcut uses native Select with the right trigger.
                 state.select.Assign(1);
             } else if (pressed && !desktop_select_held) {
-                MM3D::ToggleOverlayView(true);
+                MM3D::AndroidMenu::Request(MM3D::AndroidMenu::DesktopSettings);
             }
             desktop_select_held = pressed;
             state.start.Assign(0);

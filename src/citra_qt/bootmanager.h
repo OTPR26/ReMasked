@@ -43,6 +43,7 @@ public:
      * Steps the emulation thread by a single CPU instruction (if the CPU is not already running)
      * @note This function is thread-safe
      */
+    bool AtPauseBoundary() const {return paused_at_boundary.load();}
     void ExecStep() {
         exec_step = true;
         running_cv.notify_all();
@@ -78,6 +79,7 @@ public:
     };
 
 private:
+    std::atomic<bool> paused_at_boundary{false};
     bool exec_step = false;
     bool running = false;
     std::atomic<bool> stop_run{false};

@@ -141,6 +141,30 @@ int main() {
             Check(button(Settings::NativeButton::R).Get("axis",-1)==SDL_CONTROLLER_AXIS_TRIGGERRIGHT,"ZR trigger shields");
             Check(button(Settings::NativeButton::ZL).Get("button",-1)==SDL_CONTROLLER_BUTTON_LEFTSHOULDER,"L bumper uses item I");
             Check(button(Settings::NativeButton::L).Get("axis",-1)==SDL_CONTROLLER_AXIS_TRIGGERLEFT,"ZL trigger targets");
+            {
+                const auto physical = [&](const auto& device, int native) {
+                    return state.GetSDLControllerButtonBind(device, static_cast<Settings::NativeButton::Values>(native));
+                };
+                auto* joystick = SDL_JoystickOpen(pad);
+                Check(joystick != nullptr, "open virtual pad for menu test");
+                const auto tab = [&](int native) {
+                    return Input::CreateDevice<Input::ButtonDevice>(
+                        A::MenuTabBinding(mapped.buttons[native], native, physical));
+                };
+                const auto left = tab(Settings::NativeButton::L), right = tab(Settings::NativeButton::R);
+                for (const int axis : {SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_CONTROLLER_AXIS_TRIGGERRIGHT})
+                    SDL_JoystickSetVirtualAxis(joystick, axis, 32767);
+                SDL_JoystickUpdate();
+                Check(!left->GetStatus() && !right->GetStatus(), "triggers do not navigate tabs");
+                for (int side = 0; side < 2; ++side) {
+                    SDL_JoystickSetVirtualButton(joystick, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, side == 0);
+                    SDL_JoystickSetVirtualButton(joystick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, side == 1);
+                    SDL_JoystickUpdate();
+                    Check(left->GetStatus() == (side == 0) && right->GetStatus() == (side == 1),
+                          "physical L and R select their corresponding tab direction");
+                }
+                SDL_JoystickClose(joystick);
+            }
             Check(Common::ParamPackage(mapped.analogs[0]).Get("axis_x",-1)==SDL_CONTROLLER_AXIS_LEFTX,"movement stick");
             Check(Common::ParamPackage(mapped.analogs[1]).Get("axis_x",-1)==SDL_CONTROLLER_AXIS_RIGHTX,"camera stick");
             Check(mapped.buttons[Settings::NativeButton::Power]==original.buttons[Settings::NativeButton::Power],"unmapped emulator keys retained");

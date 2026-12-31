@@ -10,5 +10,6 @@
                           inGame:(BOOL)inGame
                            close:(void (^)(void))close;
 - (void)setControllerCloseBinding:(std::function<bool()>)binding initiallyHeld:(BOOL)held;
+@property(nonatomic,strong) NSURL* trackerCartridge;
 - (void)refreshSettings;
 @end

@@ -1,0 +1,26 @@
+--- a/src/video_core/renderer_vulkan/vk_shader_disk_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_shader_disk_cache.cpp
+@@ -1,6 +1,10 @@
+ // Copyright 2026 Citra Emulator Project / Azahar Emulator Project
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
++
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ 
+ #include "common/common_paths.h"
+ #include "common/file_util.h"
+@@ -1403,6 +1407,12 @@
+             }
+ 
+             known_graphic_pipelines.emplace(curr.Id());
++#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
++            // MoltenVK may synchronously compile each cached pipeline on the UIKit
++            // thread during game boot. Keep the known IDs for disk deduplication;
++            // GetPipeline and BindPipeline build the pipelines a scene actually uses.
++            continue;
++#endif
+             auto pl_hash_opt = entry->pl_info.OptimizedHash(parent.instance);
+ 
+             if (graphics_pipelines.find(pl_hash_opt) != graphics_pipelines.end()) {

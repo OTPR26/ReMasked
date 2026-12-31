@@ -1,3 +1,4 @@
+#include "mm3d/android_menu.h"
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
@@ -159,7 +160,9 @@ void EmuThread::run() {
             was_active = false;
         } else {
             std::unique_lock lock{running_mutex};
+            paused_at_boundary.store(true);
             running_cv.wait(lock, [this] { return IsRunning() || exec_step || stop_run; });
+            paused_at_boundary.store(false);
         }
     }
 
@@ -592,7 +595,11 @@ void GRenderWindow::keyPressEvent(QKeyEvent* event) {
 #ifdef ENABLE_MM3D_GAME_FOLDER
             ReleaseMouseLook();
 #endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+            MM3D::AndroidMenu::Request(MM3D::AndroidMenu::DesktopSettings);
+#else
             MM3D::ToggleOverlayView(event->key()==Qt::Key_F2);
+#endif
             TouchReleased();
             InputCommon::GetMotionEmu()->EndTilt();
         }

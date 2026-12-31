@@ -15,5 +15,8 @@ bool ConfigureBootFrameRate(QWidget* parent);
 void SyncCloudSaves(QWidget* parent, bool manual = false);
 void OpenCloudSettings(QWidget* parent, bool running);
 #endif
+bool SettingsOpen();
+void CloseSettings();
+void OpenGameSettings(QWidget* parent,int action,std::function<void()> resume);
 void Settings(QWidget* parent, bool running = false);
 } // namespace MM3D::DesktopFrontend

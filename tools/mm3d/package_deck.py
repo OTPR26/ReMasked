@@ -35,6 +35,7 @@ def package(appimage, output):
         shutil.copytree(ROOT / "tools/mm3d/mod_import", scripts / "mod_import", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         font_license=root / "licenses/fonts/LICENSE.txt";font_license.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(ROOT / "src/android/app/src/main/assets/dekui-fonts/LICENSE.txt",font_license)
+        shutil.copy2(ROOT / "src/android/app/src/main/assets/remasked-fonts/FiraSans-OFL.txt",font_license.parent)
         copy_desktop_hud(ROOT, root / "resources/mm3d/desktop-hud")
         copy_restoration(ROOT, root / 'resources/mm3d/project-restoration')
         shutil.copy2(ROOT/'license.txt',root/'LICENSE.txt')

@@ -310,6 +310,7 @@ bool Settings::Load(const QString& path) {
     }
     accurate_hle_audio=object.value("accurate_hle_audio").toBool(true);
     mute_music=object.value("mute_music").toBool(false);
+    high_contrast_settings=object.value("high_contrast_settings").toBool(false);
     disable_low_health_beep=object.value("disable_low_health_beep").toBool(false);
     disable_heart_drops=object.value("disable_heart_drops").toBool(false);
     disable_rupee_drops=object.value("disable_rupee_drops").toBool(false);
@@ -468,6 +469,7 @@ bool Settings::Save(const QString& path) const {
     object.insert("player_hud_banner_y",player_hud.banner_y);
     object.insert("player_hud_hide_minimap",player_hud.hide_minimap);
     object.insert("mute_music",mute_music);
+    object.insert("high_contrast_settings",high_contrast_settings);
     object.insert("disable_low_health_beep",disable_low_health_beep);
     for(unsigned i=0;i<6;++i) {
         const auto key=QString("player_hud_button_%1_").arg(HudAdjustments::ButtonKeys[i]);

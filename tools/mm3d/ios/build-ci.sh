@@ -37,6 +37,8 @@ test "$(cat "$work/upstream/GIT-COMMIT")" = 396b4c3c947afd69fada5c4a1270da0d2717
     cd "$work/upstream"
     git apply --check "$repo/tools/mm3d/ios/azahar-ios.patch"
     git apply "$repo/tools/mm3d/ios/azahar-ios.patch"
+    git apply "$repo/tools/mm3d/ios/azahar-apple-save.patch"
+    git apply "$repo/tools/mm3d/ios/azahar-iphone-pipeline-startup.patch"
     git apply --check "$repo/tools/mm3d/ios/azahar-tvos.patch"
     git apply "$repo/tools/mm3d/ios/azahar-tvos.patch"
     git apply --check "$repo/tools/mm3d/ios/azahar-tvos-memory.patch"

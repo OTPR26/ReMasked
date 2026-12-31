@@ -7,6 +7,7 @@
 #include <QDialogButtonBox>
 #include <QDirIterator>
 #include <QDoubleSpinBox>
+#include <QSlider>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
@@ -166,6 +167,30 @@ public:
     }
 };
 } // namespace
+
+QPixmap TrackerAtlas() {
+    QFile f(GameFolder::User()+QStringLiteral("load/mods/0004000000125500/romfs/layout/Joker.Main.gar"));
+    if(!f.open(QIODevice::ReadOnly) || f.size()>32*1024*1024) return {};
+    const auto gar=f.readAll();
+    if(gar.size()<24 || !gar.startsWith("GAR\x02")) return {};
+    auto u32at=[&](qsizetype pos){return qFromLittleEndian<quint32>(gar.constData()+pos);};
+    auto u16at=[&](qsizetype pos){return qFromLittleEndian<quint16>(gar.constData()+pos);};
+    const qsizetype count=u16at(10),meta=u32at(16),offsets=u32at(20);
+    if(meta+12*count>gar.size() || offsets+4*count>gar.size()) return {};
+    for(qsizetype i=0;i<count;++i) {
+        qsizetype entry=meta+i*12, name=u32at(entry+8);
+        if(name>=gar.size()) continue;
+        auto end=gar.indexOf(char(0),name);
+        if(end<name || !QByteArrayView(gar).sliced(name,end-name).endsWith("icon_item_menu00.ctxb")) continue;
+        qsizetype off=u32at(offsets+i*4), len=u32at(entry);
+        if(len!=72+512*512 || off+len>gar.size() || u16at(off+44)!=512 || u16at(off+46)!=512 || u16at(off+48)!=0x675b) return {};
+        std::vector<u8> raw(gar.begin()+off+72,gar.begin()+off+len), pixels(512*512*4);
+        VideoCore::UNSWIZZLE_TABLE[13](512,512,0,raw.size(),pixels,raw);
+        Common::FlipRGBA8Texture(pixels,512,512);
+        return QPixmap::fromImage(QImage(pixels.data(),512,512,QImage::Format_RGBA8888).copy());
+    }
+    return {};
+}
 QString NativeSettingsPath() {
     const auto root = GameFolder::Root();
     return QFileInfo::exists(root + QStringLiteral("/user/setup/ready.json"))
@@ -469,14 +494,15 @@ void BindingControls(QVBoxLayout* box, QWidget* parent) {
     }
 }
 void VolumeControl(QVBoxLayout* box, bool running) {
-    auto* n = new QDoubleSpinBox;
-    n->setRange(0, 100);
-    n->setDecimals(0);
+    auto* n = new QSlider(Qt::Horizontal);
+    n->setRange(0,100);n->setAccessibleName(QStringLiteral("Volume"));
     QSettings ini(NativeSettingsPath(), QSettings::IniFormat);
     n->setValue(ini.value(QStringLiteral("Audio/volume"), 1.0).toDouble() * 100);
-    box->addWidget(new QLabel(QStringLiteral("Volume (%)")));
+    auto* caption=new QLabel(QStringLiteral("Volume   %1%").arg(n->value()));
+    box->addWidget(caption);
     box->addWidget(n);
-    QObject::connect(n, qOverload<double>(&QDoubleSpinBox::valueChanged), n, [running](double v) {
+    QObject::connect(n,&QSlider::valueChanged,n,[running,caption](int v){
+        caption->setText(QStringLiteral("Volume   %1%").arg(v));
         if (running)
             PlayerSettings::set_volume.store(int(v));
         else {

@@ -1,7 +1,9 @@
 <RCC><qresource prefix="/dekui">
 <file alias="startup.png">../android/app/src/main/res/drawable-nodpi/dekui_launcher_masks.png</file>
 <file alias="flower.png">../android/app/src/main/res/drawable-nodpi/deku_flower.png</file>
-<file alias="font.ttf">../android/app/src/main/res/font/dekui_sans_regular.ttf</file>
+<file alias="font.ttf">../android/app/src/main/res/font/fira_sans_regular.ttf</file>
+<file alias="font-bold.ttf">../android/app/src/main/res/font/fira_sans_bold.ttf</file>
+<file alias="font-license.txt">../android/app/src/main/assets/remasked-fonts/FiraSans-OFL.txt</file>
 <file alias="icon-0.png">../../resources/mm3d/launcher-icons/mac-icon-0.png</file>
 <file alias="icon-1.png">../../resources/mm3d/launcher-icons/mac-icon-1.png</file>
 <file alias="icon-2.png">../../resources/mm3d/launcher-icons/mac-icon-2.png</file>

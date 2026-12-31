@@ -61,6 +61,7 @@ struct Settings {
     int price_multiplier = 2;
     bool accurate_hle_audio = true;
     bool mute_music = false;
+    bool high_contrast_settings=false;
     bool disable_low_health_beep = false;
     bool disable_tatl_reminders = false;
     float walk_speed = 1.f, climb_speed = 1.f, swim_speed = 1.f;

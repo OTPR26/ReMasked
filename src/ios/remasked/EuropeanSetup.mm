@@ -45,6 +45,53 @@ uint64_t Number(const uint8_t* bytes, unsigned count) {
     return value;
 }
 
+NSDictionary* ReadRomDirectory(const uint8_t* fs, uint64_t fsSize, NSDictionary* inputs) {
+    auto rr = [&](uint64_t offset, uint64_t count) {
+        Require(offset <= fsSize - 0x1000 && count <= fsSize - 0x1000 - offset, "Invalid RomFS entry.");
+        return fs + 0x1000 + offset;
+    };
+    const auto* header = rr(0, 40);
+    Require(Number(header, 4) == 40, "Unsupported RomFS header.");
+    const auto dirs = Number(header + 12, 4), files = Number(header + 28, 4);
+    const auto payload = Number(header + 36, 4);
+    auto name = [&](uint64_t at, uint64_t size) {
+        Require(size <= 1024 && size % 2 == 0, "Invalid RomFS name.");
+        NSString* value = [[NSString alloc] initWithBytes:rr(at, size) length:size
+                                                encoding:NSUTF16LittleEndianStringEncoding];
+        Require(value != nil, "Invalid RomFS name.");
+        return value;
+    };
+    NSMutableDictionary* found = [NSMutableDictionary dictionary];
+    NSMutableSet* seenDirectories = [NSMutableSet set];
+    constexpr uint64_t none = UINT32_MAX;
+    std::function<uint64_t(uint64_t, NSString*, unsigned)> directory =
+        [&](uint64_t at, NSString* parent, unsigned depth) -> uint64_t {
+            Require(depth <= 32 && ![seenDirectories containsObject:@(at)], "Invalid RomFS directory tree.");
+            [seenDirectories addObject:@(at)];
+            const auto* entry = rr(dirs + at, 24);
+            NSString* path = [parent stringByAppendingPathComponent:name(dirs + at + 24, Number(entry + 20, 4))];
+            NSMutableSet* seenFiles = [NSMutableSet set];
+            for (auto file = Number(entry + 12, 4); file != none;) {
+                Require(![seenFiles containsObject:@(file)], "Invalid RomFS file list.");
+                [seenFiles addObject:@(file)];
+                const auto* item = rr(files + file, 32);
+                NSString* key = [path stringByAppendingPathComponent:name(files + file + 32, Number(item + 28, 4))];
+                if (inputs[key]) {
+                    auto length = Number(item + 16, 8), offset = Number(item + 8, 8);
+                    Require(length <= 16 * 1024 * 1024 && offset <= fsSize && !found[key],
+                            "Invalid RomFS layout.");
+                    found[key] = [NSData dataWithBytes:rr(payload + offset, length) length:length];
+                }
+                file = Number(item + 4, 4);
+            }
+            for (auto child = Number(entry + 8, 4); child != none;)
+                child = directory(child, path, depth + 1);
+            return Number(entry + 4, 4);
+        };
+    directory(0, @"original/romfs", 0);
+    return found;
+}
+
 NSDictionary* ReadLayouts(NSData* rom, NSDictionary* fingerprint, NSDictionary* inputs) {
     auto read = [&](uint64_t offset, uint64_t count) {
         Require(offset <= rom.length && count <= rom.length - offset, "Invalid cartridge bounds.");
@@ -88,50 +135,7 @@ NSDictionary* ReadLayouts(NSData* rom, NSDictionary* fingerprint, NSDictionary* 
             "Unsupported or incomplete cartridge partition size. Use a clean unmodified Rev 1 dump.");
     Require([Hash(partition, size) isEqual:fingerprint[@"main_partition_sha256"]],
             "Decrypted cartridge appears modified or corrupted (SHA-256 mismatch). Use a clean unmodified dump.");
-    auto rr = [&](uint64_t offset, uint64_t count) {
-        Require(offset <= fsSize - 0x1000 && count <= fsSize - 0x1000 - offset, "Invalid RomFS entry.");
-        return partition + fsOffset + 0x1000 + offset;
-    };
-    const auto* header = rr(0, 40);
-    Require(Number(header, 4) == 40, "Unsupported RomFS header.");
-    const auto dirs = Number(header + 12, 4), files = Number(header + 28, 4);
-    const auto payload = Number(header + 36, 4);
-    auto name = [&](uint64_t at, uint64_t size) {
-        Require(size <= 1024 && size % 2 == 0, "Invalid RomFS name.");
-        NSString* value = [[NSString alloc] initWithBytes:rr(at, size) length:size
-                                                encoding:NSUTF16LittleEndianStringEncoding];
-        Require(value != nil, "Invalid RomFS name.");
-        return value;
-    };
-    NSMutableDictionary* found = [NSMutableDictionary dictionary];
-    NSMutableSet* seenDirectories = [NSMutableSet set];
-    constexpr uint64_t none = UINT32_MAX;
-    std::function<uint64_t(uint64_t, NSString*, unsigned)> directory =
-        [&](uint64_t at, NSString* parent, unsigned depth) -> uint64_t {
-            Require(depth <= 32 && ![seenDirectories containsObject:@(at)], "Invalid RomFS directory tree.");
-            [seenDirectories addObject:@(at)];
-            const auto* entry = rr(dirs + at, 24);
-            NSString* path = [parent stringByAppendingPathComponent:name(dirs + at + 24, Number(entry + 20, 4))];
-            NSMutableSet* seenFiles = [NSMutableSet set];
-            for (auto file = Number(entry + 12, 4); file != none;) {
-                Require(![seenFiles containsObject:@(file)], "Invalid RomFS file list.");
-                [seenFiles addObject:@(file)];
-                const auto* item = rr(files + file, 32);
-                NSString* key = [path stringByAppendingPathComponent:name(files + file + 32, Number(item + 28, 4))];
-                if (inputs[key]) {
-                    auto length = Number(item + 16, 8), offset = Number(item + 8, 8);
-                    Require(length <= 16 * 1024 * 1024 && offset <= fsSize && !found[key],
-                            "Invalid RomFS layout.");
-                    found[key] = [NSData dataWithBytes:rr(payload + offset, length) length:length];
-                }
-                file = Number(item + 4, 4);
-            }
-            for (auto child = Number(entry + 8, 4); child != none;)
-                child = directory(child, path, depth + 1);
-            return Number(entry + 4, 4);
-        };
-    directory(0, @"original/romfs", 0);
-    return found;
+    return ReadRomDirectory(partition + fsOffset, fsSize, inputs);
 }
 
 void Write(NSData* data, NSURL* url) {
@@ -546,4 +550,44 @@ NSString* PrepareAppleROM(NSURL* input, NSURL* dataRoot, NSURL* inputRoot, NSURL
     if (access) [input stopAccessingSecurityScopedResource];
     [files removeItemAtURL:stage error:nullptr];
     return error;
+}
+
+extern "C" void remasked_decode_tracker(uint8_t*,uint8_t*);
+NSData* ReMaskedTrackerPixels(NSURL* cartridge) {
+    try {
+        NSData* rom=Read(cartridge);
+        const auto* p=static_cast<const uint8_t*>(rom.bytes);
+        auto word=[&](uint64_t offset) {
+            Require(offset <= rom.length && rom.length-offset >= 4,"Truncated cartridge.");
+            return Number(p+offset,4);
+        };
+        const uint64_t part=word(0x120)*512;
+        const uint64_t fs=part+word(part+0x1b0)*512, size=word(part+0x1b4)*512;
+        Require(size>=4096 && fs<=rom.length && size<=rom.length-fs,"Invalid RomFS.");
+        NSString* key=@"original/romfs/layout/Joker.Main.gar";
+        NSData* gar=ReadRomDirectory(p+fs,size,@{key:@YES})[key];
+        const auto* g=static_cast<const uint8_t*>(gar.bytes);
+        auto num=[&](uint64_t off,unsigned n) {
+            Require(off<=gar.length && n<=gar.length-off,"Invalid layout.");
+            return Number(g+off,n);
+        };
+        Require(gar.length>=24 && !memcmp(g,"GAR\x02",4),"Unsupported layout.");
+        const auto meta=num(16,4), offsets=num(20,4), count=num(10,2);
+        for(unsigned i=0;i<count;++i) {
+            const auto entry=meta+12*i, name=num(entry+8,4);
+            Require(name<gar.length,"Invalid texture name.");
+            const char* begin=reinterpret_cast<const char*>(g+name);
+            const char* end=static_cast<const char*>(memchr(begin,0,gar.length-name));
+            Require(end!=nullptr,"Invalid texture name.");
+            if(!std::string_view(begin,end-begin).ends_with("icon_item_menu00.ctxb")) continue;
+            const auto off=num(offsets+4*i,4), length=num(entry,4);
+            Require(length==72+512*512 && off<=gar.length && length<=gar.length-off &&
+                num(off+44,2)==512 && num(off+46,2)==512 && num(off+48,2)==0x675b,"Invalid atlas.");
+            NSMutableData* raw=[[NSData dataWithBytes:g+off+72 length:length-72] mutableCopy];
+            NSMutableData* rgba=[NSMutableData dataWithLength:512*512*4];
+            remasked_decode_tracker((uint8_t*)raw.mutableBytes,(uint8_t*)rgba.mutableBytes);
+            return rgba;
+        }
+    } catch(const std::exception&) {}
+    return nil;
 }

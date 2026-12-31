@@ -397,7 +397,7 @@ bool Model::DragTouch(const Pointer& pointer) {
         const int direction = steps > mTouch.Steps ? 1 : -1;
         if(mTouch.OverCategories){
             const auto next=direction>0?std::min(mTab+1,mDocument.Tabs.size()-1):(mTab?mTab-1:0);
-            if(next!=mTab){mTab=next;FocusFirstRow();Refresh();}
+            if(next!=mTab) SelectTab(next);
         } else if (mTouch.OverChoices) {
             if (row == nullptr || row->Kind != RowKind::Choice || row->Choices.empty()) break;
             if (!mInChoices) {
@@ -579,8 +579,9 @@ void Model::Update(const Input& held, const Pointer& pointer, double elapsedSeco
             return;
         }
         const std::size_t count = row->Choices.size();
-        if (up) mChoice = (mChoice + count - 1) % count;
-        if (down) mChoice = (mChoice + 1) % count;
+        const bool horizontal = !row->ChoiceImages.empty();
+        if (up || (horizontal && left)) mChoice = (mChoice + count - 1) % count;
+        if (down || (horizontal && right)) mChoice = (mChoice + 1) % count;
         if (confirm) {
             SelectChoice(mChoice);
         } else if (back) {

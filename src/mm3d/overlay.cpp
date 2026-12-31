@@ -1137,6 +1137,19 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
         };
         const auto general_controls=[&]() {
 #ifdef ENABLE_MM3D_GAME_FOLDER
+            ImGui::SeparatorText("Accessibility");
+            if(AndroidMenuStyle::Checkbox("High-contrast Settings",&state.settings.high_contrast_settings))
+                state.settings.Save(state.directory+"presentation.json");
+            if(AndroidMenuStyle::Checkbox("Disable low-heart beeping##accessible",&state.settings.disable_low_health_beep)) {
+                Music::disable_low_health_beep.store(state.settings.disable_low_health_beep);
+                state.settings.Save(state.directory+"presentation.json");
+            }
+            if(AndroidMenuStyle::Checkbox("Disable Tatl reminders##accessible",&state.settings.disable_tatl_reminders)) {
+                TatlReminders::disabled.store(state.settings.disable_tatl_reminders);
+                state.settings.Save(state.directory+"presentation.json");
+            }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
             static QString menu_reset_status;
             if(ImGui::Button("Reset menu layouts")) {
                 const auto error=ResetMenuLayouts(state.directory+"presentation.json",
@@ -1351,6 +1364,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
 #if defined(__ANDROID__) || defined(ENABLE_MM3D_GAME_FOLDER)
         bool android_resume=false,android_quit=false;
         state.android_help.clear();
+        AndroidMenuStyle::highContrast=state.settings.high_contrast_settings;
         AndroidMenuStyle::Begin(state.android_page,width,height,android_resume,android_quit);
         const auto begin_page=[&](const char* page){return AndroidMenuStyle::Page(state.android_page,page);};
         const auto end_page=[](){};

@@ -3,7 +3,9 @@
 #include <QString>
 class QVBoxLayout;
 class QWidget;
+class QPixmap;
 namespace MM3D::DesktopImport {
+QPixmap TrackerAtlas();
 QString NativeSettingsPath();
 QString PictographBinding();
 int GameLanguage();

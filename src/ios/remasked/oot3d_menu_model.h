@@ -24,9 +24,16 @@ struct WriteResult {
     bool Error = false;
 };
 
+struct ReportLine { std::string label, value; int tile = -1; };
+
 struct Row {
     std::string Key;
     RowKind Kind = RowKind::Toggle;
+    std::vector<Row> Children;
+    std::function<std::pair<int,int>()> ReportMeter;
+    std::function<int()> UpperLimit;
+    std::function<bool()> Shown;
+    std::function<std::vector<ReportLine>()> Report;
     std::string Help;
     std::string Text; // Info: the value shown
     std::function<std::string()> Notice; // Visible contextual availability, including touch UI

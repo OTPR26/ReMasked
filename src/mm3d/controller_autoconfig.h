@@ -15,6 +15,15 @@ inline int PhysicalButton(int native_button) {
         native_button==ZR?R:native_button==Start?Settings::NativeButton::Select:
         native_button==Settings::NativeButton::Select?Start:native_button;
 }
+// Menus follow the hardware shoulders even when gameplay binds targeting and
+// shielding to the corresponding emulated buttons.
+template<class Mapper>
+std::string MenuTabBinding(const std::string& saved, int shoulder, Mapper map) {
+    const Common::ParamPackage device(saved);
+    if (device.Get("engine", "") == "sdl" && device.Get("api", "") == "controller")
+        return map(device, shoulder).Serialize();
+    return saved;
+}
 template<class Bindings> bool SameBindings(const Bindings& a,const Bindings& b) {
     for(unsigned i=0;i<a.size();++i) {
         if(a[i]==b[i])continue;

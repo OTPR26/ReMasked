@@ -1,3 +1,4 @@
+#include "mm3d/android_menu.h"
 // SPDX-License-Identifier: GPL-2.0-or-later
 #ifdef ENABLE_MM3D_GAME_FOLDER
 #include "mm3d/desktop_motion.h"
@@ -12,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QPointer>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDesktopServices>
@@ -42,12 +44,20 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include "citra_qt/dekui_frontend.h"
+#include "citra_qt/dekui_save_panels.h"
+#include "mm3d/simple_cheats.h"
+#include "mm3d/controller_autoconfig.h"
+#include "mm3d/overlay.h"
 #include "citra_qt/launcher_icon.h"
 #include "citra_qt/dekui_import.h"
 #ifdef Q_OS_MACOS
@@ -77,23 +87,116 @@
 
 namespace MM3D::DesktopFrontend {
 namespace {
+class IconChoice final : public QPushButton {
+public:
+    IconChoice() {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setMinimumWidth(32);
+        setFixedHeight(86);
+    }
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QPushButton::resizeEvent(event);
+        const int side=std::clamp(width()-12, 16, 72);
+        setIconSize(QSize(side,side));
+    }
+};
+
+class SettingsTab final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QPushButton::paintEvent(event);
+        if (!property("active").toBool()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(DesktopRows::highContrast(this) ? QColor(Qt::white) : QColor("#b97df2"));
+        painter.drawRoundedRect(QRectF(8, height()-4, width()-16, 4), 2, 2);
+    }
+};
+
+// Section captions share the sidebar with selectable cards but have their own metrics.
+class SectionDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    static constexpr int HeadingRole = Qt::UserRole + 1;
+    static constexpr int ValueRole = Qt::UserRole + 2;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        if (index.data(HeadingRole).toBool())
+            return {0, 32};
+        return QStyledItemDelegate::sizeHint(option, index);
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        if (!index.data(HeadingRole).toBool()) {
+            const QString value=index.data(ValueRole).toString();
+            QStyledItemDelegate::paint(painter, option, index);
+            if (option.state & QStyle::State_Selected) {
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(QColor("#c998ff"));
+                painter->drawRoundedRect(option.rect.x()+5,
+                    option.rect.y()+8, 4, std::max(4, option.rect.height()-24), 2, 2);
+                painter->restore();
+            }
+            if (!value.isEmpty()) {
+                painter->save();
+                painter->setPen(option.state & QStyle::State_Selected ? QColor("#c998ff") : QColor("#b0a4c4"));
+                painter->drawText(option.rect.adjusted(12,0,-16,-8), Qt::AlignRight|Qt::AlignVCenter, value);
+                painter->restore();
+            }
+            return;
+        }
+        painter->save();
+        QFont font = option.font;
+        font.setPixelSize(12);
+        font.setBold(true);
+        painter->setFont(font);
+        const bool contrast = option.widget && option.widget->property("highContrast").toBool();
+        painter->setPen(contrast ? QColor(Qt::white) : QColor(180, 146, 220, 214));
+        painter->drawText(option.rect.adjusted(4, 0, -4, -5),
+                          Qt::AlignLeft | Qt::AlignBottom, index.data().toString());
+        painter->restore();
+    }
+};
+
 const char* Theme = R"(
-QDialog,QWidget#Startup{background:#08070d;color:#f2f2f2;font-family:'Liberation Sans';font-size:18px;}
-QLabel{color:#eee;background:transparent;} QLabel#Heading{color:#b97df2;font-size:24px;}
-QPushButton,QComboBox,QDoubleSpinBox{color:#eee;background:#291c38;border:0;border-radius:5px;padding:10px;min-height:24px;}
-QPushButton:hover,QPushButton:focus,QComboBox:focus{background:#3d1468;color:#d9b5ff;}
-QComboBox QAbstractItemView{background:#17111f;color:#f2f2f2;alternate-background-color:#17111f;selection-background-color:#3d1468;selection-color:#ffffff;border:1px solid #76548d;outline:0;}
-QComboBox QAbstractItemView::item{background:#17111f;color:#f2f2f2;padding:8px;min-height:24px;}
-QComboBox QAbstractItemView::item:selected{background:#3d1468;color:#ffffff;}
+QDialog,QWidget#Startup{background:#08070d;color:#f2eff8;font-family:'Fira Sans','Liberation Sans';font-size:17px;}
+QLabel{color:#e6dff0;background:transparent;}
+QToolButton{background:#1b142b;color:#dab8ff;border:1px solid #513969;border-radius:8px;padding:3px 8px;} QToolButton:focus{border:2px solid #dab8ff;}
+QSlider:horizontal{min-height:18px;}
+QSlider::groove:horizontal{height:4px;background:#342642;border-radius:2px;}
+QSlider::sub-page:horizontal{background:#b97df2;border-radius:2px;}
+QSlider::handle:horizontal{background:#c998ff;border:1px solid #dab8ff;width:14px;margin:-5px 0;border-radius:7px;}
+QSlider::handle:horizontal:focus{background:white;border:2px solid #dab8ff;}
+QLabel#Heading{color:#f2eff8;font-size:22px;font-weight:700;}
+QLabel#DetailHeading{color:#c998ff;font-size:21px;font-weight:700;}
+QLabel#Hint{color:#b0a4c4;font-size:14px;}
+QFrame#SettingsContainer{background:#0c0914;border:1px solid rgba(148,108,196,128);border-radius:14px;}
+QWidget#TopTabBar{background:#151021;border-bottom:1px solid rgba(148,108,196,120);border-top-left-radius:13px;border-top-right-radius:13px;}
+QPushButton#TopTab{background:transparent;color:#b0a4c4;border:0;border-bottom:3px solid transparent;border-radius:0;padding:12px 10px;min-height:26px;}
+QPushButton#TopTab:hover,QPushButton#TopTab:focus{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(185,125,242,0),stop:1 rgba(185,125,242,36));color:#f2eff8;border-bottom:3px solid rgba(185,125,242,170);}
+QPushButton#TopTab[active="true"]{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(185,125,242,0),stop:1 rgba(185,125,242,64));color:#ffffff;font-weight:700;border-bottom:3px solid transparent;}
+QPushButton,QComboBox,QDoubleSpinBox{color:#f2eff8;background:#151022;border:1px solid rgba(148,108,196,74);border-radius:11px;padding:10px 14px;min-height:24px;}
+QPushButton:hover,QPushButton:focus,QComboBox:focus,QDoubleSpinBox:focus{background:#42226b;color:#ffffff;border:2px solid #dab8ff;}
+QComboBox QAbstractItemView{background:#171124;color:#f2eff8;alternate-background-color:#171124;selection-background-color:#42226b;selection-color:#ffffff;border:1px solid #946cc4;outline:0;border-radius:10px;}
+QComboBox QAbstractItemView::item{background:#171124;color:#f2eff8;padding:8px 12px;min-height:24px;}
+QComboBox QAbstractItemView::item:selected{background:#42226b;color:#ffffff;}
 QComboBox QAbstractItemView::item:disabled{color:#9b90a6;}
-QPushButton:disabled{color:#777;background:#1b1721;}
-QListWidget{background:#08070d;color:#eee;border:0;outline:0;min-width:210px;}
-QListWidget::item{padding:12px;border-radius:4px;margin-bottom:8px;background:#291c38;}
-QListWidget::item:selected{background:#3d1468;}
-QScrollArea,QWidget#Panel{border:0;background:#100d17;}
-QGroupBox{color:#b97df2;background:#17111f;border:0;border-radius:5px;margin-top:18px;padding:12px;} QGroupBox::title{subcontrol-origin:margin;left:12px;}
-QCheckBox{color:#eee;padding:10px;} QCheckBox::indicator{width:24px;height:24px;}
-QScrollBar:vertical{background:#15101d;width:18px;margin:0;} QScrollBar::handle:vertical{background:#76548d;min-height:50px;border-radius:7px;}
+QPushButton:disabled{color:#777;background:#140f1d;border-color:rgba(148,108,196,30);}
+QListWidget{background:#0c0914;color:#e6dff0;border:0;border-right:1px solid rgba(148,108,196,115);outline:0;padding:18px 16px;min-width:220px;}
+QListWidget::item{padding:13px 16px;border-radius:12px;margin-bottom:8px;background:#151022;border:1px solid rgba(148,108,196,74);color:#e6dff0;}
+QListWidget::item:hover{background:#2a1744;border:1px solid rgba(185,125,242,165);}
+QListWidget::item:selected{background:#311b50;border:2px solid #b97df2;color:#ffffff;font-weight:700;}
+QScrollArea,QWidget#Panel{border:0;background:#110d1b;}
+QGroupBox{color:#b492dc;background:#151022;border:1px solid rgba(148,108,196,74);border-radius:12px;margin-top:20px;padding:14px;} QGroupBox::title{subcontrol-origin:margin;left:14px;font-weight:700;}
+QCheckBox{color:#f2eff8;background:#151022;border:1px solid rgba(148,108,196,74);border-radius:12px;padding:11px 14px;} QCheckBox:focus,QCheckBox:hover{background:#2a1744;border:1px solid #b97df2;} QCheckBox::indicator{width:22px;height:22px;border-radius:6px;border:1px solid #946cc4;background:#0a0712;} QCheckBox::indicator:checked{background:#8f4ee6;border-color:#dab8ff;}
+QScrollBar:vertical{background:transparent;width:10px;margin:4px 2px;} QScrollBar::handle:vertical{background:rgba(148,108,196,150);min-height:44px;border-radius:5px;}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}
 )";
 QString Root() {
@@ -227,6 +330,9 @@ void SetValues(const QJsonObject& changes) {
     else
         document.insert(QStringLiteral("pending_settings"), values);
     Write(path, document);
+#ifdef ENABLE_MM3D_PRESENTATION
+    if(ready) RequestPresentationSettingsReload();
+#endif
 }
 void Set(const QString& key, const QJsonValue& value) {
     SetValues({{key, value}});
@@ -344,9 +450,10 @@ void ApplyIcon() {
 #endif
 }
 QPushButton* Button(QVBoxLayout* box, const QString& text, std::function<void()> callback) {
-    auto* b = new QPushButton(text);
-    b->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
-    box->addWidget(b, 0, Qt::AlignLeft);
+    const bool setting=box->parentWidget() && box->parentWidget()->objectName()==QStringLiteral("Panel");
+    auto* b = setting ? new DesktopRows::Action(text) : new QPushButton(text);
+    if(setting) box->addWidget(b);
+    else {b->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);box->addWidget(b,0,Qt::AlignLeft);}
     QObject::connect(b, &QPushButton::clicked, b, std::move(callback));
     return b;
 }
@@ -365,19 +472,25 @@ bool NavigateSettingsPane(QWidget* dialog, QWidget* target, int key);
 bool NavigateLauncher(QWidget* target, int key);
 
 // Resolve logical buttons through the saved controller profile.
+QPointer<QDialog> embeddedSettings;
 class MenuInput final : public QObject {
     QTimer timer;
     QElapsedTimer clock;
-    std::array<std::unique_ptr<Input::ButtonDevice>, 8> devices;
-    std::array<bool, 8> previous{};
-    std::array<qint64, 8> repeat{};
+    std::array<std::unique_ptr<Input::ButtonDevice>, 10> devices;
+    std::array<bool, 10> previous{};
+    std::array<qint64, 10> repeat{};
     QString signature;
+    QPointer<QWidget> previousSurface;
+    bool closeOnRelease = false;
 
 public:
     MenuInput(QWidget* launcher) : QObject(launcher) {
         clock.start();
         connect(&timer, &QTimer::timeout, this, [this, launcher] {
             auto* surface = QApplication::activeModalWidget();
+            if (!surface && embeddedSettings && embeddedSettings->isVisible() &&
+                QApplication::activeWindow()==embeddedSettings->window())
+                surface=embeddedSettings;
             if (!surface && launcher && launcher->isVisible() &&
                 QApplication::activeWindow() == launcher->window())
                 surface = launcher;
@@ -392,25 +505,50 @@ public:
             constexpr int logical[]{Settings::NativeButton::A,     Settings::NativeButton::B,
                                     Settings::NativeButton::Start, Settings::NativeButton::Up,
                                     Settings::NativeButton::Down,  Settings::NativeButton::Left,
-                                    Settings::NativeButton::Right, Settings::NativeButton::Select};
+                                    Settings::NativeButton::Right, Settings::NativeButton::Select, Settings::NativeButton::L, Settings::NativeButton::R};
             QStringList saved;
             for (int i : logical)
                 saved << ini.value(prefix + QString::fromUtf8(Settings::NativeButton::mapping[i]),
                                    QStringLiteral("engine:null"))
                              .toString();
+            if(surface->property("saveToolsDialog").toBool() &&
+               Common::ParamPackage(saved[2].toStdString()).Get("engine","")=="sdl")
+                saved.swapItemsAt(2,7);
             const auto current = saved.join(QLatin1Char('|'));
-            if (current != signature) {
+            if (current != signature || previousSurface != surface) {
+                previousSurface = surface;
+                closeOnRelease = false;
                 signature = current;
-                for (int i = 0; i < 8; ++i)
-                    devices[i] = Input::CreateDevice<Input::ButtonDevice>(saved[i].toStdString());
+                for (int i = 0; i < int(devices.size()); ++i) {
+                    auto binding = saved[i].toStdString();
+                    if (i >= 8)
+                        binding = ControllerAutoConfig::MenuTabBinding(
+                            binding, logical[i], InputCommon::GetControllerButtonBinds);
+                    devices[i] = Input::CreateDevice<Input::ButtonDevice>(binding);
+                }
                 previous.fill(true);
             }
-            for (int i = 0; i < 8; ++i) {
+            for (int i = 0; i < int(devices.size()); ++i) {
                 const bool down = devices[i] && devices[i]->GetStatus();
                 const bool trigger =
                     down && (!previous[i] || (i >= 3 && i <= 6 && clock.elapsed() >= repeat[i]));
+                if (i == 7 && surface->property("saveToolsDialog").toBool()) {
+                    if (trigger) closeOnRelease = true;
+                    previous[i] = down;
+                    if (!down && closeOnRelease) {
+                        closeOnRelease = false;
+                        static_cast<QDialog*>(surface)->accept();
+                        return;
+                    }
+                    continue;
+                }
                 if (trigger) {
                     repeat[i] = clock.elapsed() + (previous[i] ? 110 : 400);
+                    if(i>=8) {
+                        QKeyEvent tabPress(QEvent::KeyPress,i==8?Qt::Key_PageUp:Qt::Key_PageDown,Qt::NoModifier);
+                        QApplication::sendEvent(surface,&tabPress);
+                        previous[i]=down;continue;
+                    }
                     const int key = i == 0 || i == 2   ? Qt::Key_Return
                                     : i == 1 || i == 7 ? Qt::Key_Escape
                                     : i == 3           ? Qt::Key_Up
@@ -468,12 +606,124 @@ public:
 class SettingsDialog final : public QDialog {
     QListWidget* rail{};
     QScrollArea* scroll{};
+    QLabel* detailTitle{};
+    QLabel* detailHelp{};
     QVBoxLayout* box{};
+    int detailInset = 28;
+    enum { EditorTab=5, ProgressTab=6, ModsTab=7, TabCount=8 };
+    std::unique_ptr<DesktopSave::Panels> tools;
+    QPixmap trackerAtlas;
+    std::array<QPushButton*, TabCount> tab_buttons{};
+    std::array<QString, TabCount> tab_saved_page{};
+    int active_tab = 0;
     bool running;
     QString page = QStringLiteral("General");
     QWidget* number_edit = nullptr;
+    void resizeEvent(QResizeEvent* event) override {
+        QDialog::resizeEvent(event);
+        if(layout()) {
+            const int inset=width()<960 ? 22 : 34;
+            layout()->setContentsMargins(inset,width()<960?12:20,inset,width()<960?12:20);
+        }
+    }
+    bool eventFilter(QObject* object,QEvent* event) override {
+        if(object==parentWidget() && event->type()==QEvent::Resize)
+            setGeometry(parentWidget()->rect());
+        return QDialog::eventFilter(object,event);
+    }
+    void keyPressEvent(QKeyEvent* event) override {
+        if(NavigatePane(focusWidget(),event->key())) {event->accept();return;}
+        QDialog::keyPressEvent(event);
+    }
+
+    QStringList PagesForTab(int tab) const {
+        switch (tab) {
+        case 0: return {QStringLiteral("Appearance"), QStringLiteral("Language"), QStringLiteral("Accessibility"), QStringLiteral("Data"), QStringLiteral("Custom translation pack"), QStringLiteral("About")};
+        case 1: return {QStringLiteral("Display"), QStringLiteral("Frame rate"), QStringLiteral("Renderer"), QStringLiteral("Custom textures"), QStringLiteral("Camera"), QStringLiteral("HUD")};
+        case 2: return {QStringLiteral("Game audio"), QStringLiteral("Audio emulation")};
+        case 3: return {QStringLiteral("Game prompts"), QStringLiteral("Motion / Gyro"), QStringLiteral("Controller bindings"), QStringLiteral("Screen layout")};
+        case 4: return {QStringLiteral("Restoration Fixes"), QStringLiteral("Link movement"), QStringLiteral("Difficulty")};
+        case ModsTab: return {QStringLiteral("Models"), QStringLiteral("PAK Loader")};
+        default: {
+            QStringList list;
+            if(tab==EditorTab) list<<QStringLiteral("Gameplay cheats");
+            if(tools) for(const auto& row:tools->tab(tab==EditorTab).Rows)
+                if(row.Kind!=DesktopSave::Menu::RowKind::Heading) list<<DesktopSave::Text(row.Key);
+            if(list.isEmpty() || (tab==EditorTab && list.size()==1)) list<<QStringLiteral("Save format");
+            return list;
+        }
+        }
+    }
+    int TabForPage(const QString& name) {
+        for (int t = 0; t < TabCount; ++t) {
+            if (PagesForTab(t).contains(name)) return t;
+        }
+        return 0;
+    }
+    void SelectTopTab(int tab, const QString& target_page = {}) {
+        tab = ((tab % TabCount) + TabCount) % TabCount;
+        if (active_tab >= 0 && active_tab < TabCount && !page.isEmpty()) tab_saved_page[active_tab] = page;
+        active_tab = tab;
+        for (int i = 0; i < TabCount; ++i) {
+            if (!tab_buttons[i]) continue;
+            tab_buttons[i]->setProperty("active", i == active_tab);
+            tab_buttons[i]->style()->unpolish(tab_buttons[i]);
+            tab_buttons[i]->style()->polish(tab_buttons[i]);
+        }
+        const auto items = PagesForTab(active_tab);
+        const QString desired = !target_page.isEmpty() && items.contains(target_page)
+            ? target_page
+            : (!tab_saved_page[active_tab].isEmpty() && items.contains(tab_saved_page[active_tab])
+                   ? tab_saved_page[active_tab]
+                   : items.first());
+        rail->blockSignals(true);
+        rail->clear();
+        for (const auto& item : items) {
+            auto heading=[&](QString name){auto* h=new QListWidgetItem(name.toUpper(),rail);h->setData(SectionDelegate::HeadingRole, true);h->setFlags(Qt::NoItemFlags);};
+            static const QMap<QString,QString> sections{
+                {QStringLiteral("Appearance"),QStringLiteral("Interface")},
+                {QStringLiteral("Data"),QStringLiteral("Data & Saves")},
+                {QStringLiteral("About"),QStringLiteral("System")},
+                {QStringLiteral("Display"),QStringLiteral("Display & Performance")},
+                {QStringLiteral("Custom textures"),QStringLiteral("Visuals")},
+                {QStringLiteral("HUD"),QStringLiteral("HUD")},
+                {QStringLiteral("Game audio"),QStringLiteral("Output")},
+                {QStringLiteral("Game prompts"),QStringLiteral("Controller")},
+                {QStringLiteral("Screen layout"),QStringLiteral("Display")},
+                {QStringLiteral("Restoration Fixes"),QStringLiteral("Enhancements")},
+                {QStringLiteral("Difficulty"),QStringLiteral("Difficulty")},
+                {QStringLiteral("Models"),QStringLiteral("Player Models")}};
+            if(active_tab!=EditorTab && active_tab!=ProgressTab && sections.contains(item)) heading(sections.value(item));
+            if(active_tab==EditorTab && item==items.first()) heading(QStringLiteral("Live cheats"));
+            if(active_tab==EditorTab && items.indexOf(item)==1) heading(QStringLiteral("Save editor"));
+            if(active_tab==EditorTab && item==QStringLiteral("Warp & position")) heading(QStringLiteral("Utilities"));
+            if(active_tab==ProgressTab && item==QStringLiteral("Overall completion")) heading(QStringLiteral("Completion"));
+            if(active_tab==ProgressTab && item==QStringLiteral("Boss remains")) heading(QStringLiteral("Checklist"));
+            auto* entry=new QListWidgetItem(item,rail);entry->setData(Qt::UserRole,item);
+            if(active_tab==ProgressTab && tools) for(const auto& row:tools->progress.Rows) {
+                if(DesktopSave::Text(row.Key)!=item || !row.Report) continue;
+                auto lines=row.Report();
+                if(lines.empty()) break;
+                auto first=lines.front();
+                if (first.tile >= 0 && !trackerAtlas.isNull()) {
+                    const auto tile = trackerAtlas.copy(first.tile % 12 * 42, first.tile / 12 * 42, 42, 42);
+                    QIcon icon(tile);
+                    icon.addPixmap(tile, QIcon::Selected);
+                    entry->setIcon(icon);
+                }
+                if(row.ReportMeter) entry->setData(SectionDelegate::ValueRole,DesktopSave::Text(first.value));
+            }
+            if(item==desired) rail->setCurrentItem(entry);
+        }
+
+
+        rail->blockSignals(false);
+        page = desired;
+        tab_saved_page[active_tab] = page;
+        Render();
+    }
     void Bool(const QString& label, const QString& key, bool fallback = false) {
-        auto* c = new QCheckBox(label);
+        auto* c = new DesktopSave::ToggleCard(label);
         c->setChecked(Presentation().value(key).toBool(fallback));
         box->addWidget(c);
         connect(c, &QCheckBox::toggled, this, [key](bool value) { Set(key, value); });
@@ -484,20 +734,30 @@ class SettingsDialog final : public QDialog {
         auto* caption = new QLabel(label);
         caption->setWordWrap(true);
         row->addWidget(caption, 1);
-        auto* n = new QDoubleSpinBox;
-        n->setRange(min, max);
-        n->setSingleStep(step);
-        n->setDecimals(step < 1 ? 2 : 0);
-        n->setValue(Presentation().value(key).toDouble(fallback));
-        row->addWidget(n);
+        const double value=Presentation().value(key).toDouble(fallback);
+        auto format=[step](double v){return QString::number(v,'f',step<1?2:0);};
+        auto* amount=new QLabel(format(value));
+        row->addWidget(amount);
+        QToolButton* reset=nullptr;
+        if(page==QStringLiteral("Camera")){
+            reset=new QToolButton;reset->setText(QStringLiteral("↺"));
+            reset->setAccessibleName(QStringLiteral("Reset ")+label);
+            reset->setToolTip(reset->accessibleName());row->addWidget(reset);
+        }
         box->addLayout(row);
-        connect(n, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-                [key](double v) { Set(key, v); });
+        auto* slider=new QSlider(Qt::Horizontal);
+        slider->setAccessibleName(label);slider->setRange(0,qRound((max-min)/step));
+        slider->setValue(qRound((value-min)/step));slider->setTracking(false);
+        box->addWidget(slider);
+        if(reset) connect(reset,&QToolButton::clicked,slider,[=]{slider->setValue(qRound((fallback-min)/step));});
+        connect(slider,&QSlider::sliderMoved,amount,[=](int v){amount->setText(format(min+v*step));});
+        connect(slider,&QSlider::valueChanged,amount,[=](int v){
+            amount->setText(format(min+v*step));Set(key,min+v*step);
+        });
     }
     void Choice(const QString& label, const QStringList& choices, int current,
                 std::function<void(int)> callback) {
-        box->addWidget(new QLabel(label));
-        auto* combo = new QComboBox;
+        auto* combo = new DesktopRows::Choice(label,box);
         combo->addItems(choices);
         combo->setCurrentIndex(current);
         box->addWidget(combo);
@@ -506,7 +766,7 @@ class SettingsDialog final : public QDialog {
     void NativeBool(const QString& label, const QString& section, const QString& key, bool fallback,
                     std::atomic<int>* command = nullptr) {
         QSettings ini(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
-        auto* c = new QCheckBox(label);
+        auto* c = new DesktopSave::ToggleCard(label);
         c->setChecked(ini.value(section + QStringLiteral("/") + key, fallback).toBool());
         box->addWidget(c);
         connect(c, &QCheckBox::toggled, this, [=, this](bool value) {
@@ -843,12 +1103,12 @@ class SettingsDialog final : public QDialog {
                                  "are preserved. Generation is available before gameplay."));
     }
     void Graphics() {
-        Bool(QStringLiteral("Disable fog"), QStringLiteral("disable_fog"));
         const auto data = Presentation();
         int mode = !data.value(QStringLiteral("interpolation_60fps")).toBool(true) ? 0
                          : data.value(QStringLiteral("interpolation_cpu_vertices")).toBool(true)
                              ? 1
                              : 2;
+        if(page==QStringLiteral("Frame rate")) {
         QStringList modes{QStringLiteral("Original 30 FPS"), QStringLiteral("60 FPS CPU interpolation"),
                           QStringLiteral("60 FPS GPU interpolation")};
 #ifdef ENABLE_MM3D_GAME_FOLDER
@@ -887,6 +1147,9 @@ class SettingsDialog final : public QDialog {
                        Render();
                    });
                });
+        return;
+        }
+        if(page==QStringLiteral("Camera")) {
         Number(QStringLiteral("Field of View"), QStringLiteral("game_camera_fov"), 65, 45, 70, .5);
         Number(QStringLiteral("Cutscene Field of View"), QStringLiteral("cutscene_camera_fov"), 49,
                45, 70, .5);
@@ -899,22 +1162,24 @@ class SettingsDialog final : public QDialog {
                1, 1, 3, .05);
         Number(QStringLiteral("Vegetation / prop draw distance"),
                QStringLiteral("prop_draw_distance"), 1, 1, 3, .05);
-        QSettings ini(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
-        auto* n = new QDoubleSpinBox;
-        n->setDecimals(0);
-        n->setRange(1, 9);
-        n->setValue(ini.value(QStringLiteral("Renderer/resolution_factor"), 4).toInt());
-        box->addWidget(new QLabel(QStringLiteral("Internal resolution")));
-        box->addWidget(n);
-        connect(n, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
-            if (running)
-                PlayerSettings::set_resolution.store(int(v));
-            else {
-                QSettings out(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
-                out.setValue(QStringLiteral("Renderer/resolution_factor"), int(v));
-                out.setValue(QStringLiteral("Renderer/resolution_factor/default"), false);
-            }
-        });
+        return;
+        }
+        if(page==QStringLiteral("Display")) {
+            QSettings ini(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
+            QStringList choices;
+            for(int i=1;i<=9;++i)choices << QStringLiteral("%1×").arg(i);
+            Choice(QStringLiteral("Internal resolution"),choices,
+                   ini.value(QStringLiteral("Renderer/resolution_factor"),4).toInt()-1,[this](int i){
+                QSettings settings(DesktopImport::NativeSettingsPath(),QSettings::IniFormat);
+                settings.setValue(QStringLiteral("Renderer/resolution_factor"),i+1);
+                settings.setValue(QStringLiteral("Renderer/resolution_factor/default"),false);
+                if(running) PlayerSettings::set_resolution.store(i+1);
+            });
+            if(running) Button(box,QStringLiteral("Toggle fullscreen"),[]{PlayerSettings::fullscreen.store(true);CloseSettings();});
+            return;
+        }
+        if(page==QStringLiteral("Renderer")) {
+        Bool(QStringLiteral("Disable fog"), QStringLiteral("disable_fog"));
         Bool(QStringLiteral("Fix bloom"), QStringLiteral("fix_bloom"), true);
         if (mode == 0)
             NativeBool(QStringLiteral("Hardware shaders"), QStringLiteral("Renderer"),
@@ -927,7 +1192,8 @@ class SettingsDialog final : public QDialog {
         NativeBool(QStringLiteral("Async shader compilation"), QStringLiteral("Renderer"),
                    QStringLiteral("async_shader_compilation"), false,
                    &PlayerSettings::set_async_shaders);
-        Heading(box, QStringLiteral("Custom textures"));
+        return;
+        }
         NativeBool(QStringLiteral("Use custom textures"), QStringLiteral("Utility"),
                    QStringLiteral("custom_textures"), false, &PlayerSettings::set_textures);
         Note(box, Read(PrefsPath())
@@ -1004,21 +1270,113 @@ class SettingsDialog final : public QDialog {
             box->addWidget(group);
         }
     }
+    QString normalStyle;
+    void ApplyContrast() {
+        const bool on=Presentation().value(QStringLiteral("high_contrast_settings")).toBool();
+        setProperty("highContrast", on);
+        if (rail) rail->setProperty("highContrast", on);
+        setStyleSheet(normalStyle+(on?QStringLiteral("QDialog,QWidget#Panel,QListWidget{background:black;color:white;} QLabel,QLabel#Hint,QCheckBox,QPushButton,QComboBox{color:white;} QListWidget::item:selected,QWidget#TrackerRow:focus{border:2px solid white;background:#42226b;}"):QString{}));
+    }
+    void GameplayCheats() {
+        if(!running){Note(box,QStringLiteral("Load a game to use cheats."));return;}
+        const auto [ready,continuous,pending,result]=SimpleCheats::SessionState();
+        Note(box,QStringLiteral("One-time cheats apply when you resume. Inventory changes can be saved with the game."));
+        auto* status=new QLabel;status->setWordWrap(true);status->setObjectName(QStringLiteral("Hint"));
+        box->addWidget(status);
+        auto updateStatus=[status](const QString& text){status->setText(text);status->setVisible(!text.isEmpty());};
+        const auto unavailable=QStringLiteral("Load a supported save to use cheats.");
+        const auto queued=QStringLiteral("Cheat queued. Resume the game to apply.");
+        updateStatus(!ready?unavailable:pending?queued:result>0?QStringLiteral("Cheat applied."):
+                     result<0?QStringLiteral("Cheat could not be applied."):QString{});
+        Heading(box,QStringLiteral("One-time cheats"));
+        for(unsigned i=0;i<SimpleCheats::Count;++i) {
+            auto* action=Button(box,QString::fromUtf8(SimpleCheats::Labels[i]),[=]{
+                updateStatus(SimpleCheats::RequestAction(i)?queued:unavailable);
+            });
+            action->setAccessibleDescription(QString::fromUtf8(SimpleCheats::Help[i]));
+            action->setToolTip(action->accessibleDescription());action->setEnabled(ready);
+        }
+        Heading(box,QStringLiteral("Infinite resources"));
+        Note(box,QStringLiteral("These cheats last until you turn them off or quit the game."));
+        QList<QCheckBox*> toggles;
+        for(int i=0;i<int(SimpleCheats::Ammunition.size())+2;++i) {
+            const char* label=i<int(SimpleCheats::Ammunition.size())?SimpleCheats::Ammunition[i].label:
+                i==int(SimpleCheats::Ammunition.size())?"Infinite health":"Infinite magic";
+            auto* toggle=new DesktopSave::ToggleCard(QString::fromUtf8(label));
+            toggle->setChecked(continuous&(1<<i));toggle->setEnabled(ready || toggle->isChecked());
+            box->addWidget(toggle);toggles.append(toggle);
+            connect(toggle,&QCheckBox::toggled,toggle,[=](bool on){
+                if(!SimpleCheats::SetContinuous(i,on)){
+                    const QSignalBlocker block(toggle);toggle->setChecked(!on);updateStatus(unavailable);
+                }
+            });
+        }
+        Button(box,QStringLiteral("Turn off all infinite cheats"),[toggles]{
+            SimpleCheats::SetContinuous(-1,false);
+            for(auto* t:toggles){const QSignalBlocker block(t);t->setChecked(false);}
+        });
+    }
     void Render() {
         auto* content = new QWidget;
         content->setObjectName(QStringLiteral("Panel"));
-        auto* columns = new QHBoxLayout(content);
-        columns->setContentsMargins(12, 12, 12, 12);
-        auto* form = new QWidget(content);
-        form->setMaximumWidth(fontMetrics().height() * 24);
-        form->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-        columns->addWidget(form, 1, Qt::AlignTop);
-        columns->addStretch(0);
-        box = new QVBoxLayout(form);
-        box->setContentsMargins(0, 0, 0, 0);
+        box = new QVBoxLayout(content);
+        box->setContentsMargins(detailInset, 6, detailInset, 20);
+        box->setSizeConstraint(QLayout::SetMinAndMaxSize);
         box->setSpacing(14);
-        Heading(box, page);
-        if (page == QStringLiteral("General")) {
+        detailTitle->setText(page);
+        static const QMap<QString,QString> descriptions{
+            {QStringLiteral("Appearance"),QStringLiteral("Scale the Settings interface and choose the launcher icon.")},
+            {QStringLiteral("Language"),QStringLiteral("Choose the in-game language and performance overlay.")},
+            {QStringLiteral("Data"),QStringLiteral("Manage your ROM, save storage location, and custom translations.")},
+            {QStringLiteral("Custom translation pack"),QStringLiteral("Import or remove RomFS fan translation packs while keeping ReMasked HUD layouts.")},
+            {QStringLiteral("Display"),QStringLiteral("Choose the internal rendering resolution and display options.")},
+            {QStringLiteral("Frame rate"),QStringLiteral("Choose the target game frame rate and interpolation mode.")},
+            {QStringLiteral("Renderer"),QStringLiteral("Configure shader compilation, caching, and graphics effects.")},
+            {QStringLiteral("Custom textures"),QStringLiteral("Enable replacement textures and choose your texture pack folder.")},
+            {QStringLiteral("Camera"),QStringLiteral("Adjust camera distance, field of view, and draw distances.")},
+            {QStringLiteral("Models"),QStringLiteral("Choose or generate optional player character models.")},
+            {QStringLiteral("HUD"),QStringLiteral("Scale, fade, and reposition individual gameplay HUD elements.")},
+            {QStringLiteral("Game audio"),QStringLiteral("Adjust master volume, mute state, and background music.")},
+            {QStringLiteral("Audio emulation"),QStringLiteral("Configure high-level audio emulation accuracy.")},
+            {QStringLiteral("Game prompts"),QStringLiteral("Configure on-screen button prompts and single-screen instructions.")},
+            {QStringLiteral("Motion / Gyro"),QStringLiteral("Configure gyro aiming source, H/V sensitivity, deadzone, and drift calibration.")},
+            {QStringLiteral("Controller bindings"),QStringLiteral("Map controller buttons and restore the default ReMasked layout.")},
+            {QStringLiteral("Sticks and triggers"),QStringLiteral("Map analog stick and D-pad axes.")},
+            {QStringLiteral("Touch controls"),QStringLiteral("Configure virtual touch overlay layout, opacity, size, and face buttons.")},
+            {QStringLiteral("Individual controls"),QStringLiteral("Show, hide, and resize individual on-screen touch controls.")},
+            {QStringLiteral("Restoration Fixes"),QStringLiteral("Classic Majora's Mask mechanics and Project Restoration options.")},
+            {QStringLiteral("Link movement"),QStringLiteral("Adjust movement speed multipliers and quality-of-life audio toggles.")},
+            {QStringLiteral("Cheats"),QStringLiteral("Apply one-time item grants or toggle continuous gameplay cheats.")},
+            {QStringLiteral("Difficulty"),QStringLiteral("Customize damage taken, healing amounts, drops, and world rules.")},
+            {QStringLiteral("PAK Loader"),QStringLiteral("Import a ModLoader64 .pak model file for Human Link.")},
+            {QStringLiteral("About"),QStringLiteral("Majora ReMasked build and version information.")},
+            {QStringLiteral("Gameplay cheats"),QStringLiteral("Apply one-time item grants or toggle continuous gameplay cheats.")},
+            {QStringLiteral("Accessibility"),QStringLiteral("Adjust menu contrast and in-game reminders.")}};
+        QString help=descriptions.value(page);
+        if(active_tab==ProgressTab && tools) for(const auto& group:tools->progress.Rows)
+            if(DesktopSave::Text(group.Key)==page && group.DynamicText) help=DesktopSave::Text(group.DynamicText());
+        detailHelp->setText(help);detailHelp->setVisible(!help.isEmpty());
+        if((active_tab==EditorTab || active_tab==ProgressTab)) {
+            if(page==QStringLiteral("Gameplay cheats") || page==QStringLiteral("Cheats")) GameplayCheats();
+            else if(tools) {
+                tools->draw(active_tab==EditorTab,page,box,trackerAtlas,[this] {
+                    QWidget* focused=focusWidget();
+                    const auto name=focused?focused->accessibleName():QString{};
+                    const int offset=scroll->verticalScrollBar()->value();
+                    SelectTopTab(active_tab,page);
+                    for(auto* widget:scroll->widget()->findChildren<QWidget*>())
+                        if(!name.isEmpty() && widget->accessibleName()==name){widget->setFocus();break;}
+                    scroll->verticalScrollBar()->setValue(offset);
+                });
+            } else Note(box,QStringLiteral("The Editor and Progress tracker currently support USA Rev 1."));
+        } else if(page==QStringLiteral("Accessibility")) {
+            auto* contrast=new DesktopSave::ToggleCard(QStringLiteral("High-contrast Settings"));
+            contrast->setChecked(Presentation().value(QStringLiteral("high_contrast_settings")).toBool());
+            box->addWidget(contrast);
+            connect(contrast,&QCheckBox::toggled,this,[this](bool on){Set(QStringLiteral("high_contrast_settings"),on);ApplyContrast();});
+            Bool(QStringLiteral("Disable low-heart beeping"),QStringLiteral("disable_low_health_beep"));
+            Bool(QStringLiteral("Disable Tatl reminders"),QStringLiteral("disable_tatl_reminders"));
+        } else if (page == QStringLiteral("Language")) {
             const int language = DesktopImport::GameLanguage();
             QStringList languages;
             std::vector<int> language_ids;
@@ -1038,17 +1396,17 @@ class SettingsDialog final : public QDialog {
                    });
             Note(box, running ? QStringLiteral("Restart the game to apply. Settings menus remain in English.")
                               : QStringLiteral("Applies when you start the game. Settings menus remain in English."));
-            Heading(box, QStringLiteral("Icon selection"));
+            Bool(QStringLiteral("Show frame rate"),QStringLiteral("show_performance"));
+        } else if (page==QStringLiteral("Appearance")) {
+            Heading(box,QStringLiteral("Icon selection"));
             auto* icons = new QHBoxLayout;
-            auto* group = new QButtonGroup(this);
+            auto* group = new QButtonGroup(content);
             group->setExclusive(true);
             for (int index = 0; index < 5; ++index) {
-                auto* option = new QPushButton;
+                auto* option = new IconChoice;
                 option->setCheckable(true);
                 option->setChecked(index == SelectedIcon());
                 option->setIcon(QIcon(IconResource(index)));
-                option->setIconSize(QSize(72, 72));
-                option->setMinimumSize(86, 86);
                 option->setAccessibleName(index == 0 ? QStringLiteral("Combined icon") : QStringLiteral("Icon %1").arg(index));
                 option->setStyleSheet(QStringLiteral("QPushButton{background:black;border:1px solid #49404f;padding:4px;} QPushButton:checked{border:3px solid #b97df2;} QPushButton:focus{border:3px solid white;}"));
                 group->addButton(option, index);
@@ -1066,7 +1424,11 @@ class SettingsDialog final : public QDialog {
 #else
             Note(box, QStringLiteral("Changes the app icon. Your desktop may take a moment to refresh."));
 #endif
-            Bool(QStringLiteral("Show frame rate"), QStringLiteral("show_performance"));
+            Number(QStringLiteral("Menu size"), QStringLiteral("desktop_menu_text_size"), 5, 0, 40);
+            Note(box,
+                 QStringLiteral(
+                     "Settings save as you change them and are shared with the in-game menu."));
+        } else if (page == QStringLiteral("Data")) {
             Note(box, QStringLiteral("MM3D ROM: ") + GameFolder::Rom());
             Button(box, QStringLiteral("Choose MM3D ROM"), [this] {
                 const auto file = QFileDialog::getOpenFileName(
@@ -1074,16 +1436,12 @@ class SettingsDialog final : public QDialog {
                     QStringLiteral("Game-card dumps (*.3ds *.cci)"));
                 if (SelectCartridge(this, file)) Render();
             })->setEnabled(!running);
-            Number(QStringLiteral("Menu size"), QStringLiteral("desktop_menu_text_size"), 5, 0, 40);
-            Note(box,
-                 QStringLiteral(
-                     "Settings save as you change them and are shared with the in-game menu."));
-        } else if (page == QStringLiteral("Data")) {
+
 #ifdef Q_OS_MACOS
             if (RomRegion::EuropeanPreview()) {
                 Note(box, QStringLiteral("EUR preview saves are stored locally in a separate folder."));
             } else {
-                auto* drive = new QCheckBox(QStringLiteral("Sync saves with iCloud Drive"));
+                auto* drive = new DesktopSave::ToggleCard(QStringLiteral("Sync saves with iCloud Drive"));
                 drive->setChecked(Read(PrefsPath()).value(QStringLiteral("icloud_sync_saves")).toBool());
                 box->addWidget(drive);
                 auto* sync = Button(box, QStringLiteral("Sync saves now"), [this] { SyncCloudSaves(this, true); });
@@ -1109,6 +1467,7 @@ class SettingsDialog final : public QDialog {
                 Note(box, QStringLiteral("Uses the same folder as ReMasked on iPhone. Saves sync when you start or quit a game. Gameplay uses local copies."));
             }
 #endif
+        } else if (page==QStringLiteral("Custom translation pack")) {
             Note(box, QStringLiteral("Custom translation pack: ") + DesktopImport::TranslationStatus());
             Button(box, QStringLiteral("Import translation folder…"), [this] {
                 if (DesktopImport::ChooseTranslation(this, false)) Render();
@@ -1117,18 +1476,19 @@ class SettingsDialog final : public QDialog {
                 if (DesktopImport::ChooseTranslation(this, true)) Render();
             })->setEnabled(!running);
             Note(box, QStringLiteral("Imports RomFS fan translations (e.g. message/ or font/ folders) while automatically preserving ReMasked’s single-screen HUD layouts and surviving app updates."));
-        } else if (page == QStringLiteral("Graphics"))
+        } else if (active_tab==1 && page!=QStringLiteral("HUD"))
             Graphics();
         else if (page == QStringLiteral("HUD"))
             Hud();
-        else if (page == QStringLiteral("Touch")) {
+        else if (page == QStringLiteral("Screen layout")) {
             QSettings ini(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
             const int separate = int(Settings::LayoutOption::SeparateWindows);
             const int single = int(Settings::LayoutOption::SingleScreen);
             Choice(QStringLiteral("Screen layout"),
                    {QStringLiteral("Single screen"), QStringLiteral("Separate windows")},
                    ini.value(QStringLiteral("Layout/layout_option"), single).toInt() == separate,
-                   [separate, single](int value) {
+                   [this,separate, single](int value) {
+                       if(running) AndroidMenu::Request(AndroidMenu::SeparateWindows,value);
                        QSettings out(DesktopImport::NativeSettingsPath(), QSettings::IniFormat);
                        out.setValue(QStringLiteral("Layout/layout_option"), value ? separate : single);
                        out.setValue(QStringLiteral("Layout/layout_option/default"), false);
@@ -1139,7 +1499,11 @@ class SettingsDialog final : public QDialog {
                                      "with it, then turn Swap screens off to return to gameplay."));
         } else if (page == QStringLiteral("Models"))
             Models();
-        else if (page == QStringLiteral("Controls")) {
+        else if(page==QStringLiteral("PAK Loader")) {
+            Button(box,QStringLiteral("Import PAK file"),[this]{ImportPak();})->setEnabled(!running && !GameFolder::Rom().isEmpty());
+            Note(box,QStringLiteral("Choose PAK Importer under Models to use the imported player model."));
+        }
+        else if (page == QStringLiteral("Game prompts")) {
             Bool(QStringLiteral("Hide item menu button prompts"),
                  QStringLiteral("player_hud_hide_menu_prompts"));
             if (!RomRegion::EuropeanPreview()) {
@@ -1148,6 +1512,7 @@ class SettingsDialog final : public QDialog {
                 Bool(QStringLiteral("Controller neutral item prompts"),
                      QStringLiteral("controller_neutral_item_prompts"), true);
             }
+        } else if (page==QStringLiteral("Motion / Gyro")) {
 #ifdef ENABLE_MM3D_GAME_FOLDER
             const auto motion = Presentation();
             const double legacyGyro = motion.value(QStringLiteral("desktop_gyro_sensitivity")).toDouble(1.0);
@@ -1165,9 +1530,16 @@ class SettingsDialog final : public QDialog {
             Bool(QStringLiteral("Invert mouse Y"), QStringLiteral("mouse_look_invert_y"));
             Note(box, QStringLiteral("When Mouse look is enabled, click inside the game window to lock the cursor for camera orbit and first-person aiming. Press Esc or F1 to release it."));
 #endif
+        } else if (page==QStringLiteral("Controller bindings")) {
             DesktopImport::BindingControls(box, this);
-        } else if (page == QStringLiteral("Audio")) {
+            if(running) {
+                Button(box,QStringLiteral("Configure controller / keyboard"),[]{PlayerSettings::controls.store(true);CloseSettings();});
+                Button(box,QStringLiteral("Fullscreen shortcut"),[]{PlayerSettings::fullscreen_shortcut.store(true);CloseSettings();});
+                Button(box,QStringLiteral("Custom textures shortcut"),[]{PlayerSettings::textures_shortcut.store(true);CloseSettings();});
+            }
+        } else if (page == QStringLiteral("Audio emulation")) {
             Bool(QStringLiteral("Accurate HLE audio"), QStringLiteral("accurate_hle_audio"), true);
+        } else if (page==QStringLiteral("Game audio")) {
             Bool(QStringLiteral("Mute music"), QStringLiteral("mute_music"));
             DesktopImport::VolumeControl(box, running);
         } else if (page == QStringLiteral("Difficulty")) {
@@ -1208,8 +1580,28 @@ class SettingsDialog final : public QDialog {
                      QStringLiteral("classic_double_time"));
                 Bool(QStringLiteral("Classic saving"), QStringLiteral("classic_saving"));
             }
-            Note(box, QStringLiteral("These options change gameplay and saving rules."));
-        } else if (page == QStringLiteral("Quality of life")) {
+            auto* details = new QWidget;
+            auto* entries = new QVBoxLayout(details);
+            entries->setContentsMargins(0, 4, 0, 4);
+            entries->setSpacing(8);
+            Heading(entries, QStringLiteral("Link’s forms"));
+            Note(entries, QStringLiteral("Swim quickly as Zora Link without spending magic, carry momentum across water as Deku Link, and hold A to roll as Goron Link. The D-pad gives quick access to transformation masks."));
+            Heading(entries, QStringLiteral("Boss fights"));
+            Note(entries, QStringLiteral("Odolwa, Goht, and Gyorg lose their oversized eye targets. Odolwa blocks less and takes damage more reliably. Twinmold takes fewer cycles, and the red Twinmold keeps its hit count when it burrows."));
+            Heading(entries, QStringLiteral("Ice Arrows"));
+            Note(entries, QStringLiteral("Freeze water throughout Great Bay Temple and in additional outdoor areas. The sparkling hints on freezable water are removed."));
+            Heading(entries, QStringLiteral("Songs and the Notebook"));
+            Note(entries, QStringLiteral("The Inverted Song of Time generally slows time to one-third speed. Repeat performances of the Elegy of Emptiness and Song of Soaring are shortened, and Notebook updates appear faster."));
+            Heading(entries, QStringLiteral("World and progression"));
+            Note(entries, QStringLiteral("Deku Palace and Woodfall platforms move before Link steps on them. Stone Tower blocks move faster, Captain Keeta runs at his original pace, and Link can leave sword training early. Cutscenes have fewer interruptions from Bombers and the hint stone."));
+            Heading(entries, QStringLiteral("Bug fixes"));
+            Note(entries, QStringLiteral("Collecting a fourth Piece of Heart plays the Heart Container sound. Targeting can reset the free camera while swimming or rolling. Fixes also prevent several freezes during the Gyorg and Twinmold fights."));
+            Button(box, QStringLiteral("Included gameplay fixes"), [details] {
+                details->setVisible(!details->isVisible());
+            });
+            box->addWidget(details);
+            details->hide();
+        } else if (page == QStringLiteral("Link movement")) {
             Number(QStringLiteral("Walk speed (x)"), QStringLiteral("walk_speed"), 1, .5, 3, .25);
             Number(QStringLiteral("Climb speed (x)"), QStringLiteral("climb_speed"), 1, .5, 3, .25);
             Number(QStringLiteral("Swim speed (x)"), QStringLiteral("swim_speed"), 1, .5, 3, .25);
@@ -1230,6 +1622,7 @@ class SettingsDialog final : public QDialog {
                      "same settings menu; availability is checked against the running game."));
         else if (page == QStringLiteral("About"))
             Note(box, QStringLiteral("Majora ReMasked %1").arg(QString::fromUtf8(Common::g_build_version)));
+        if(page==QStringLiteral("About") && running) Button(box,QStringLiteral("Licenses and credits"),[]{PlayerSettings::about.store(true);CloseSettings();});
         box->addStretch();
         // A setting can rebuild its own page from a widget signal. setWidget()
         // deletes the previous page immediately, invalidating the emitting
@@ -1243,59 +1636,149 @@ class SettingsDialog final : public QDialog {
     }
 
 public:
-    SettingsDialog(QWidget* parent, bool active, const QString& initial_page = {})
+    SettingsDialog(QWidget* parent, bool active, const QString& initial_page = {},bool pausedTools=false)
         : QDialog(parent), running(active) {
+        if(!RomRegion::EuropeanPreview() && (!running || pausedTools)) {
+            tools=std::make_unique<DesktopSave::Panels>(QDir(GameFolder::User()+QStringLiteral("/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/00125500/data/00000001")),running,DesktopSave::GuestAccess(),this,[this]{return !running;});
+            trackerAtlas=DesktopImport::TrackerAtlas();
+        }
         setProperty("dekuiMenu", true);
+        setProperty("saveToolsDialog",pausedTools);
         setWindowTitle(QStringLiteral("Majora ReMasked / Settings"));
         const int text_size =
             16 + int(Presentation().value(QStringLiteral("desktop_menu_text_size")).toInt(5) * .3);
         setStyleSheet(QString::fromUtf8(Theme) +
-                      QStringLiteral(" QWidget{font-size:%1px;} QLabel#Heading{font-size:%2px;}")
+                      QStringLiteral(" QWidget{font-family:'Fira Sans';font-size:%1px;} QLabel#Heading{font-size:%2px;}")
                           .arg(text_size)
                           .arg(text_size + 4));
-        resize(parent ? parent->size() : QSize(1100, 720));
+        normalStyle=styleSheet()+QStringLiteral("QWidget#TrackerRow{background:#151022;border:1px solid #402e55;border-radius:8px;} QWidget#TrackerRow:focus{border:2px solid #dab8ff;} QProgressBar::chunk{background:#b97df2;}");
+        ApplyContrast();
+        setWindowFlags(Qt::Widget);
+        setAttribute(Qt::WA_StyledBackground);
+        setGeometry(parent->rect());
+        parent->installEventFilter(this);
         auto* root = new QVBoxLayout(this);
+        root->setContentsMargins(34, 20, 34, 20);
+        root->setSpacing(12);
         auto* header = new QHBoxLayout;
-        auto* title = new QLabel(QStringLiteral("Majora ReMasked / Settings"));
+        auto* title = new QLabel(QStringLiteral("Settings"));
         title->setObjectName(QStringLiteral("Heading"));
-        header->addWidget(title, 1);
-        auto* back = new QPushButton(QStringLiteral("Back"));
-        header->addWidget(back);
+        header->addWidget(title);
+        auto* hint = new QLabel(QStringLiteral("L / R: Tabs     D-pad / Arrows: Move     Right / Enter: Edit     Esc / B: Back"));
+        hint->setObjectName(QStringLiteral("Hint"));
+        hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        hint->setWordWrap(true);
+        header->addWidget(hint, 1);
         root->addLayout(header);
-        connect(back, &QPushButton::clicked, this, &QDialog::accept);
+
+        auto* container = new QFrame;
+        container->setObjectName(QStringLiteral("SettingsContainer"));
+        auto* container_layout = new QVBoxLayout(container);
+        container_layout->setContentsMargins(0, 0, 0, 0);
+        container_layout->setSpacing(0);
+
+        auto* tab_bar = new QWidget;
+        tab_bar->setObjectName(QStringLiteral("TopTabBar"));
+        auto* tab_row = new QHBoxLayout(tab_bar);
+        tab_row->setContentsMargins(0, 0, 0, 0);
+        tab_row->setSpacing(0);
+        const std::array<QString, TabCount> tab_names{
+            QStringLiteral("General"), QStringLiteral("Graphics"), QStringLiteral("Audio"),
+            QStringLiteral("Controls"), QStringLiteral("Gameplay"), QStringLiteral("Editor"),
+            QStringLiteral("Progress"),QStringLiteral("Mods")};
+        for (int i = 0; i < TabCount; ++i) {
+            auto* btn = new SettingsTab(tab_names[i]);
+            btn->setObjectName(QStringLiteral("TopTab"));
+            btn->setFocusPolicy(Qt::NoFocus);
+            connect(btn, &QPushButton::clicked, this, [this, i] {
+                SelectTopTab(i);
+                rail->setFocus();
+            });
+            tab_buttons[i] = btn;
+            tab_row->addWidget(btn, 1);
+        }
+        container_layout->addWidget(tab_bar);
+
         auto* body = new QHBoxLayout;
+        body->setContentsMargins(0, 0, 0, 0);
+        body->setSpacing(0);
         rail = new QListWidget;
-        for (const auto& name : QStringList{
-                 QStringLiteral("General"), QStringLiteral("Controls"), QStringLiteral("Touch"),
-                 QStringLiteral("Graphics"), QStringLiteral("Audio"), QStringLiteral("HUD"),
-                 QStringLiteral("Difficulty"), QStringLiteral("Restoration Fixes"),
-                 QStringLiteral("Quality of life"), QStringLiteral("Models"), QStringLiteral("About"),
-                 QStringLiteral("Data"),
-                 QStringLiteral("Cheats")})
-            rail->addItem(name);
-        body->addWidget(rail, 1);
+        rail->setMaximumWidth(26 * text_size);
+        rail->setProperty("highContrast", property("highContrast"));
+        rail->setItemDelegate(new SectionDelegate(rail));
+        body->addWidget(rail, 42);
         scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
-        body->addWidget(scroll, 3);
-        root->addLayout(body);
+        auto* detail=new QWidget;detail->setObjectName(QStringLiteral("Panel"));
+        auto* detailLayout=new QVBoxLayout(detail);detailLayout->setContentsMargins(0,0,0,0);detailLayout->setSpacing(0);
+        auto* headerBox=new QVBoxLayout;
+        const int sidebarInset = std::max(22, qRound(text_size * 1.35));
+        const int verticalInset = std::max(18, qRound(text_size * 1.15));
+        detailInset = qRound(sidebarInset * 1.2);
+        rail->setStyleSheet(QStringLiteral("QListWidget{padding:%1px %2px;}").arg(verticalInset).arg(sidebarInset));
+        headerBox->setContentsMargins(detailInset,verticalInset,detailInset,10);headerBox->setSpacing(6);
+        detailTitle=new QLabel;detailTitle->setObjectName(QStringLiteral("DetailHeading"));
+        detailHelp=new QLabel;detailHelp->setWordWrap(true);detailHelp->setObjectName(QStringLiteral("Hint"));
+        headerBox->addWidget(detailTitle);headerBox->addWidget(detailHelp);
+        auto* line=new QFrame;line->setFixedHeight(1);line->setStyleSheet(QStringLiteral("background:#513969;"));
+        headerBox->addSpacing(6);headerBox->addWidget(line);
+        detailLayout->addLayout(headerBox);detailLayout->addWidget(scroll,1);
+        body->addWidget(detail,58);
+        container_layout->addLayout(body, 1);
+        root->addWidget(container, 1);
+
         connect(rail, &QListWidget::currentTextChanged, this, [this](const QString& name) {
-            page = name;
+            if (name.isEmpty()) return;
+            page = rail->currentItem()->data(Qt::UserRole).toString();
+            tab_saved_page[active_tab] = page;
             Render();
         });
-        const auto match = rail->findItems(initial_page, Qt::MatchExactly);
+        new QShortcut(QKeySequence(Qt::Key_PageUp), this, [this] { SelectTopTab(active_tab - 1); rail->setFocus(); });
+        new QShortcut(QKeySequence(Qt::Key_PageDown), this, [this] { SelectTopTab(active_tab + 1); rail->setFocus(); });
         connect(qApp, &QApplication::focusChanged, this,
                 [this](QWidget*, QWidget* now) {
                     if (number_edit && now != number_edit)
                         number_edit = nullptr;
                 });
-        rail->setCurrentRow(match.isEmpty() ? 0 : rail->row(match.front()));
+        SelectTopTab(TabForPage(initial_page), initial_page);
         rail->setFocus();
     }
 
+    static void Open(QWidget* host,bool running,const QString& page={},bool pauseAcknowledged=false,
+                     std::function<void()> closed={}) {
+        if(embeddedSettings) return;
+        auto* pane=new SettingsDialog(host,running,page,pauseAcknowledged);
+        embeddedSettings=pane;
+        pane->setObjectName(QStringLiteral("EmbeddedSettings"));
+        QList<QPointer<QWidget>> covered;
+        if(auto* layout=host->layout();pauseAcknowledged && layout) {
+            for(int i=0;i<layout->count();++i) {
+                auto* w=layout->itemAt(i)->widget();
+                if(w && !w->isHidden()) {covered.push_back(w);w->hide();}
+            }
+        }
+        QObject::connect(pane,&QDialog::finished,host,[host,pane,covered,closed](int){
+            embeddedSettings.clear();
+            for(const auto& w:covered) if(w) w->show();
+            host->setFocus(Qt::OtherFocusReason);
+            pane->deleteLater();
+            if(closed) closed();
+        });
+        pane->show();pane->raise();pane->rail->setFocus(Qt::OtherFocusReason);
+    }
+
     bool NavigatePane(QWidget* target, int key) {
+        if(key==Qt::Key_PageUp || key==Qt::Key_PageDown) {
+            SelectTopTab(active_tab+(key==Qt::Key_PageUp?-1:1));
+            rail->setFocus();
+            return true;
+        }
         auto* content = scroll->widget();
-        if (!content)
+        if (!content || !target)
             return false;
+        for(auto* combo:content->findChildren<QComboBox*>())
+            if(auto* choice=dynamic_cast<DesktopRows::Choice*>(combo);choice && choice->navigate(target,key))
+                return true;
         const bool in_rail = target == rail || rail->isAncestorOf(target);
         const bool in_content = target == content || content->isAncestorOf(target);
         if (in_content) {
@@ -1324,7 +1807,8 @@ public:
                 }
             }
         }
-        if (in_content && key == Qt::Key_Left) {
+        if(in_content && qobject_cast<QSlider*>(target) && (key==Qt::Key_Left || key==Qt::Key_Right)) return false;
+        if (in_content && (key == Qt::Key_Left || ((active_tab==EditorTab || active_tab==ProgressTab) && key==Qt::Key_Escape))) {
             rail->setFocus(Qt::OtherFocusReason);
             return true;
         }
@@ -1425,7 +1909,7 @@ public:
         start->setStyleSheet(
             QStringLiteral("text-align:right;font-size:28px;background:transparent;padding:14px;"));
         auto* settings_action =
-            Button(menu, QStringLiteral("Settings"), [this] { SettingsDialog(this, false).exec(); });
+            Button(menu, QStringLiteral("Settings"), [this] { SettingsDialog::Open(this, false); });
         auto* exit = Button(menu, QStringLiteral("Exit"), std::move(quit));
         actions = {start, settings_action, exit};
         for (int i = 0; i < menu->count(); ++i)
@@ -1488,6 +1972,7 @@ void ApplySelectedIcon() {
 }
 QWidget* CreateLauncher(QWidget* parent, std::function<void()> start, std::function<void()> quit) {
     QFontDatabase::addApplicationFont(QStringLiteral(":/dekui/font.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/dekui/font-bold.ttf"));
     DesktopImport::EnsureController();
     auto* launcher = new Backdrop(parent, std::move(start), std::move(quit));
     new MenuInput(launcher);
@@ -1495,10 +1980,10 @@ QWidget* CreateLauncher(QWidget* parent, std::function<void()> start, std::funct
     return launcher;
 }
 void OpenLauncherMods(QWidget* launcher) {
-    SettingsDialog(launcher, false, QStringLiteral("Models")).exec();
+    SettingsDialog::Open(launcher, false, QStringLiteral("Models"));
 }
 void RuntimeInput() {
-    if (!presentation_available.load() || QApplication::activeModalWidget())
+    if (!presentation_available.load() || SettingsOpen() || QApplication::activeModalWidget())
         return;
     static std::array<std::unique_ptr<Input::ButtonDevice>, 11> devices;
     static std::string signature;
@@ -1530,7 +2015,7 @@ void RuntimeInput() {
     const Common::ParamPackage select_binding(bindings[Settings::NativeButton::Start]);
     if (select_binding.Get("engine", "") != "sdl" && down[8] && down[9] &&
         !(previous[8] && previous[9]))
-        ToggleOverlayView(true);
+        AndroidMenu::Request(AndroidMenu::DesktopSettings);
     if (overlay_visible.load()) {
         for (int i = 0; i < 7; ++i)
             if (down[i] != previous[i])
@@ -1545,7 +2030,7 @@ void RuntimeInput() {
 }
 #ifdef Q_OS_MACOS
 void OpenCloudSettings(QWidget* parent, bool running) {
-    SettingsDialog(parent, running, QStringLiteral("Data")).exec();
+    SettingsDialog::Open(parent, running, QStringLiteral("Data"));
 }
 
 void SyncCloudSaves(QWidget* parent, bool manual) {
@@ -1571,7 +2056,15 @@ void SyncCloudSaves(QWidget* parent, bool manual) {
 }
 #endif
 
+bool SettingsOpen() { return embeddedSettings && embeddedSettings->isVisible(); }
+void CloseSettings() { if(embeddedSettings) embeddedSettings->reject(); }
+void OpenGameSettings(QWidget* parent,int action,std::function<void()> resume) {
+    QString page;
+    if(action==AndroidMenu::SaveEditor) page=QStringLiteral("Gameplay cheats");
+    if(action==AndroidMenu::ProgressTracker) page=QStringLiteral("Overall completion");
+    SettingsDialog::Open(parent,true,page,true,std::move(resume));
+}
 void Settings(QWidget* parent, bool running) {
-    SettingsDialog(parent, running).exec();
+    SettingsDialog::Open(parent, running);
 }
 } // namespace MM3D::DesktopFrontend
