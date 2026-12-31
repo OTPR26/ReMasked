@@ -23,8 +23,11 @@ class WindowsPackageTest(unittest.TestCase):
             shutil.copytree(package_windows.ROOT / 'resources/mm3d/desktop-hud', repo / 'resources/mm3d/desktop-hud')
             shutil.copytree(package_windows.ROOT / 'src/android/app/src/main/assets/dekui-hud8x', repo / 'src/android/app/src/main/assets/dekui-hud8x')
             shutil.copytree(package_windows.ROOT / 'tools/mm3d/mod_import' , repo / 'tools/mm3d/mod_import')
-            font=repo / 'src/android/app/src/main/assets/dekui-fonts/LICENSE.txt';font.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copy2(package_windows.ROOT / 'src/android/app/src/main/assets/dekui-fonts/LICENSE.txt',font)
+            assets = Path('src/android/app/src/main/assets')
+            for license_path in ('dekui-fonts/LICENSE.txt', 'remasked-fonts/FiraSans-OFL.txt'):
+                target = repo / assets / license_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(package_windows.ROOT / assets / license_path, target)
             for name in ('tools/mm3d/windows/README.txt', 'license.txt',
                          'resources/mm3d/release-docs/README.md',
                          'resources/mm3d/release-docs/CHANGELOG.md',
@@ -72,6 +75,7 @@ class WindowsPackageTest(unittest.TestCase):
                     self.assertEqual(archive.read('Majora-ReMasked/' + name), (repo / 'resources/mm3d/release-docs' / name).read_bytes())
                 self.assertNotIn('Majora-ReMasked/README.txt', names)
                 self.assertIn('Majora-ReMasked/runtime/python/python.exe', names)
+                self.assertIn('Majora-ReMasked/licenses/fonts/FiraSans-OFL.txt', names)
                 self.assertIn('Majora-ReMasked/runtime/python/LICENSE.txt', names)
                 self.assertEqual(archive.read('Majora-ReMasked/runtime/python/python313._pth'),
                                  b'python313.zip\n.\n../../tools/mm3d\n')
