@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <codecvt>
+#include <cmath>
 #include <thread>
 #include <dlfcn.h>
 
@@ -56,6 +57,7 @@
 #endif
 #include "common/string_util.h"
 #include "core/core.h"
+#include "core/memory.h"
 #include "core/frontend/applets/default_applets.h"
 #include "core/frontend/camera/factory.h"
 #include "core/hle/service/am/am.h"
@@ -121,6 +123,15 @@ jlong ptm_current_title_id = std::numeric_limits<jlong>::max(); // Arbitrary def
 
 std::atomic<bool> stop_run{true};
 std::atomic<bool> pause_emulation{false};
+std::mutex live_save_mutex;
+bool live_save_session = false;
+struct PositionBookmark {
+    u32 context, player;
+    u16 scene;
+    u8 slot, room;
+    std::array<float,3> pos;
+};
+std::optional<PositionBookmark> position_bookmark;
 
 std::mutex paused_mutex;
 std::mutex running_mutex;
@@ -409,13 +420,18 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
     SCOPE_EXIT({ apply_game_language(); });
 #endif
 
+    { std::lock_guard lock(live_save_mutex); live_save_session = true; }
+    SCOPE_EXIT({ std::lock_guard lock(live_save_mutex); live_save_session = false; position_bookmark.reset(); });
     // Start running emulation
     while (!stop_run) {
 #ifdef ENABLE_MM3D_PRESENTATION
         apply_game_language();
 #endif
         if (!pause_emulation) {
-            const auto result = system.RunLoop();
+            const auto result = [&] {
+                std::lock_guard lock(live_save_mutex);
+                return system.RunLoop();
+            }();
             if (result == Core::System::ResultStatus::Success) {
                 continue;
             }
@@ -623,6 +639,83 @@ jobjectArray Java_org_citra_citra_1emu_NativeLibrary_getReMaskedCheatLabels(
         env->DeleteLocalRef(label);
     }
     return labels;
+}
+
+// Read the game's CommonData and the native file index between emulation steps.
+// Include only the prefix used by the editor; the final byte identifies the slot.
+constexpr unsigned LiveSize = 0x1214, CommonData = 0x7751d8;
+using LiveBytes = std::array<u8, LiveSize + 1>;
+static bool ReadLiveSave(LiveBytes& bytes) {
+    if (!live_save_session) return false;
+    auto& system = Core::System::GetInstance();
+    u64 title{};
+    if (system.GetAppLoader().ReadProgramId(title) != Loader::ResultStatus::Success ||
+        title != 0x0004000000125500ULL) return false;
+    auto& memory = system.Memory();
+    struct Reader {
+        Memory::MemorySystem& memory;
+        std::optional<u32> Read(u32 at) { return memory.Read32(at); }
+    } reader{memory};
+    if (!MM3D::SimpleCheats::InGame(reader) || !MM3D::SimpleCheats::CodeMatches(reader)) return false;
+    auto slot = memory.Read16(0x7887f0);
+    if (slot >= 3) return false;
+    memory.ReadBlock(CommonData, bytes.data(), LiveSize);
+    bytes.back() = static_cast<u8>(slot);
+    return true;
+}
+// Bookmarks stay within the same file, scene and room. Warp only the player's
+// world position, and leave scene loading and persistent entrance data alone.
+JNIEXPORT jboolean JNICALL Java_org_citra_citra_1emu_NativeLibrary_livePositionBookmark(
+        JNIEnv*, jclass, jint action) {
+    std::lock_guard lock(live_save_mutex);
+    LiveBytes bytes;
+    if (!ReadLiveSave(bytes)) return false;
+    auto& m = Core::System::GetInstance().Memory();
+    const auto ctx = m.Read32(m.Read32(0x72f5c0) + 0x16c);
+    const auto player = m.Read32(ctx+0x20dc);
+    if (player < 0x100000 || player > 0x3fff0000 || (player & 3) ||
+        (m.Read32(player) & 0xffffff) != 0x20000 || m.Read32(ctx+0x408+0xa4) != player) return false;
+    PositionBookmark here{ctx, player, m.Read16(ctx+0x148), bytes.back(), m.Read8(player+3), {}};
+    m.ReadBlock(player+0x24, here.pos.data(), sizeof(here.pos));
+    for (float v : here.pos) if (!std::isfinite(v)) return false;
+    if (action == 1) { position_bookmark = here; return true; }
+    if (!position_bookmark) return false;
+    const auto& dest = *position_bookmark;
+    if (dest.context != ctx || dest.player != player || dest.slot != here.slot ||
+        dest.scene != here.scene || dest.room != here.room) return false;
+    if (action == 2) m.WriteBlock(player+0x24, dest.pos.data(), sizeof(dest.pos));
+    return action == 0 || action == 2;
+}
+JNIEXPORT jbyteArray JNICALL Java_org_citra_citra_1emu_NativeLibrary_readLiveSave(JNIEnv* env, jclass) {
+    std::lock_guard lock(live_save_mutex);
+    LiveBytes bytes;
+    if (!ReadLiveSave(bytes)) return nullptr;
+    auto out = env->NewByteArray(bytes.size());
+    if (out) env->SetByteArrayRegion(out, 0, bytes.size(), reinterpret_cast<const jbyte*>(bytes.data()));
+    return out;
+}
+JNIEXPORT jboolean JNICALL Java_org_citra_citra_1emu_NativeLibrary_applyLiveSave(
+        JNIEnv* env, jclass, jbyteArray before, jbyteArray edited) {
+    std::lock_guard lock(live_save_mutex);
+    LiveBytes current, original, draft;
+    if (!before || !edited || env->GetArrayLength(before) != original.size() ||
+        env->GetArrayLength(edited) != draft.size() || !ReadLiveSave(current)) return false;
+    env->GetByteArrayRegion(before, 0, original.size(), reinterpret_cast<jbyte*>(original.data()));
+    env->GetByteArrayRegion(edited, 0, draft.size(), reinterpret_cast<jbyte*>(draft.data()));
+    if (current.back() != original.back() || original.back() != draft.back()) return false;
+    for (unsigned i = 0; i < LiveSize; ++i) {
+        if (original[i] == draft[i]) continue;
+        const bool editable = (i >= 0x24 && i < 0x26) || (i >= 0x13a && i < 0x13e) ||
+            i == 0x13f || (i >= 0x140 && i < 0x142) || i == 0x17a || (i >= 0x17c && i < 0x194) ||
+            (i >= 0x194 && i <= 0x1b2) || i == 0x1b9 || i == 0x1be || i == 0x1f4 ||
+            (i >= 0x1f8 && i < 0x200) || (i >= 0x206 && i < 0x20a) ||
+            (i >= 0x210 && i < 0x214) || (i >= 0x1210 && i < 0x1214);
+        if (!editable || current[i] != original[i]) return false;
+    }
+    auto& memory = Core::System::GetInstance().Memory();
+    for (unsigned i = 0; i < LiveSize; ++i)
+        if (original[i] != draft[i]) memory.Write8(CommonData + i, draft[i]);
+    return true;
 }
 
 jintArray Java_org_citra_citra_1emu_NativeLibrary_getReMaskedCheatState(JNIEnv* env, jclass) {

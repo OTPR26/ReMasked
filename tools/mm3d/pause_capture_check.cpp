@@ -27,22 +27,23 @@ int main(int argc,char** argv) {
     assert(Physical(0x14109120)==0x20109120&&Physical(0x30109120)==0x20109120);
     assert(Physical(0x1f100000)==0x18100000&&Physical(0x08000000)==0);
     Fake fake;backend=&fake;Hook h;
+    unsigned waits=0;const auto wait=[&]{++waits;};
     const U32 manager=0x700000,desc=0x710000,raw=0x720000;
     m.words[manager+0xc]=0x14109120;m.words[manager+0x10]=0x1414f630;
     m.words[manager+0x14]=0x14195b40;m.words[manager+0x18]=0x141db050;
-    h.Convert(m,manager,0,0,0);assert(fake.captures==0); // Photo mode is untouched.
-    h.Convert(m,manager,0,0,1);assert(fake.captures==1&&fake.address==0x20109120);
-    h.Convert(m,manager,1,1,1);assert(fake.captures==2&&fake.address==0x201db050&&fake.eye==1);
-    h.Convert(m,manager,2,0,1);assert(fake.captures==2);
+    h.Convert(m,manager,0,0,0,wait);assert(fake.captures==0); // Photo mode is untouched.
+    h.Convert(m,manager,0,0,1,wait);assert(fake.captures==1&&fake.address==0x20109120);
+    h.Convert(m,manager,1,1,1,wait);assert(fake.captures==2&&fake.address==0x201db050&&fake.eye==1);
+    h.Convert(m,manager,2,0,1,wait);assert(fake.captures==2);
     m.words[desc+8]=0x1907;m.words[desc+12]=0x8363;m.words[desc+0x10]=0x1000200;m.words[desc+0x14]=raw;
     m.words[manager+4]=raw;m.words[manager+8]=raw+0x40000;
     Probes expected{};
     for(unsigned i=0;i<expected.size();++i){expected[i]=0x1234+i;U32 at=raw+2*(ProbePoints[i][1]*512+ProbePoints[i][0]);m.words[at&~3u]=expected[i]<<((at&2)*8);}
-    const auto before=m.words;h.Bind(m,desc,0x14b1e480);
+    const auto before=m.words;h.Bind(m,desc,0x14b1e480,wait);
     assert(fake.bindings==1&&fake.eye==0&&fake.address==0x20b1e480&&fake.probes==expected&&m.words==before);
-    m.words[desc+12]=0x1401;h.Bind(m,desc,0x14b1e480);assert(fake.bindings==1);m.words=before;
-    enabled=false;h.Convert(m,manager,0,0,1);h.Bind(m,desc,0x14b1e480);assert(fake.bindings==1&&fake.captures==2);enabled=true;
-    h.Reset();assert(!h.manager&&fake.resets==1);h.Bind(m,desc,0x14b1e480);assert(fake.bindings==1);backend=nullptr;
+    m.words[desc+12]=0x1401;h.Bind(m,desc,0x14b1e480,wait);assert(fake.bindings==1);m.words=before;
+    enabled=false;h.Convert(m,manager,0,0,1,wait);h.Bind(m,desc,0x14b1e480,wait);assert(fake.bindings==1&&fake.captures==2);enabled=true;
+    h.Reset(wait);assert(!h.manager&&fake.resets==1);h.Bind(m,desc,0x14b1e480,wait);assert(fake.bindings==1);assert(waits==4);backend=nullptr;
     for(unsigned flip=0;flip<2;++flip) {
         std::vector<U32> pixels(512*256);
         for(unsigned i=0;i<expected.size();++i) {

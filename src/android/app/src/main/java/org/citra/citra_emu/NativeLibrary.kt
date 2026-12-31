@@ -128,6 +128,10 @@ object NativeLibrary {
     external fun openDekuiSettings(): Boolean
     external fun isDekuiSettingsOpen(): Boolean
     external fun getReMaskedCheatLabels(continuous: Boolean, help: Boolean = false): Array<String>
+    @JvmStatic external fun livePositionBookmark(action: Int): Boolean
+    @JvmStatic external fun readLiveSave(): ByteArray?
+    @JvmStatic external fun applyLiveSave(before: ByteArray, edited: ByteArray): Boolean
+
     external fun getReMaskedCheatState(): IntArray
     external fun queueReMaskedCheat(action: Int): Boolean
     external fun setReMaskedContinuousCheat(index: Int, enabled: Boolean): Boolean

@@ -68,6 +68,20 @@ object DekuiAdultLinkSetup {
             };walk(0,"");return result?:error("Required actor archive is missing: $name")
         }
     }
+    fun readProgressAtlas(context: Context): android.graphics.Bitmap {
+        val archive = FileInputStream(DekuiStorage.game(context)).use {
+            Reader(it.channel).actor("layout/Joker.Main.gar", false)
+        }
+        val data = DekuiModelConverter.entries(archive).first {
+            it.name.substringAfterLast('/') == "icon_item_menu00.ctxb"
+        }.bytes
+        check(data.size == 72 + 512 * 512 && DekuiModelConverter.h(data, 0x2c) == 512 &&
+            DekuiModelConverter.h(data, 0x2e) == 512 && DekuiModelConverter.h(data, 0x30) == 0x675b)
+        val rgba = checkNotNull(NativeLibrary.dekuiDecodeTextureRgba(data.copyOfRange(72, data.size), 512, 512, 13))
+        return android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+        }
+    }
     private fun atomic(file:File,bytes:ByteArray){check(file.parentFile!!.isDirectory||file.parentFile!!.mkdirs());val a=AtomicFile(file);val out=a.startWrite();try{out.write(bytes);a.finishWrite(out)}catch(t:Throwable){a.failWrite(out);throw t}}
     private data class Texture(val raw:ByteArray,val width:Int,val height:Int,val format:Int)
     private fun textures(archive:ByteArray):List<Texture>{val model=DekuiModelConverter.Model(DekuiModelConverter.entries(DekuiModelConverter.decompress(archive)).first{it.name=="child/model/link_child.cmb"}.bytes);return model.tex.drop(33).map{t->val w=DekuiModelConverter.h(t,8);val h=DekuiModelConverter.h(t,10);val format=when(DekuiModelConverter.h(t,12)){0x675a->12;0x675b->13;else->3};val size=w*h*(if(format==3)16 else if(format==12)4 else 8)/8;val at=DekuiModelConverter.u(t,16);Texture(model.chunks.getValue("textures").copyOfRange(at,at+size),w,h,format)}}
