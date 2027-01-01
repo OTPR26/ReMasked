@@ -842,6 +842,7 @@ class DekuiSettingsActivity : AppCompatActivity() {
                 }
                 bool("Freeze time in temples & boss rooms", "stop_time_in_dungeons")
                 bool("Cycle arrows with ZL/ZR while aiming", "cycle_arrows")
+                note("While aiming the bow, tap ZL (Target) or ZR (Shield) to cycle between Normal, Fire, Ice, and Light arrows without equipping separate arrow slots.")
                 section("Movement assists")
                 bool("Roll dash", "roll_dash")
                 bool("Swim burst", "swim_burst")
