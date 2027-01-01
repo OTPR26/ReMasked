@@ -312,6 +312,7 @@ void Model::Adjust(int direction) {
         break;
     }
     case RowKind::Action:
+    case RowKind::Info:
     case RowKind::Heading:
         break;
     }
@@ -338,6 +339,7 @@ void Model::Confirm() {
             Refresh();
         }
         break;
+    case RowKind::Info:
     case RowKind::Heading:
         break;
     }

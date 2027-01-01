@@ -7,7 +7,25 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  regression-tests:
+    name: Gameplay and save conflict regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test temple clock, text speed, arrow cycling and movement assists
+        run: |
+          if [ ! -f src/mm3d/qol_hooks_tests.cpp ]; then
+            echo "::error::Choose a release branch or source revision containing the gameplay regression tests."
+            exit 1
+          fi
+          g++ -std=c++20 -O2 -UNDEBUG -Isrc src/mm3d/qol_hooks_tests.cpp -o "$RUNNER_TEMP/qol-tests"
+          "$RUNNER_TEMP/qol-tests"
   macos:
+    needs: regression-tests
     runs-on: macos-15
     timeout-minutes: 120
     steps:
