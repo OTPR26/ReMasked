@@ -2514,7 +2514,7 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     freezeTemples.Help = "Pauses the 3-day clock inside the four main temples and their boss rooms.";
     qualityTab.Rows.push_back(std::move(freezeTemples));
     auto cycleArrows = PreferenceToggle("CycleArrows", "Cycle arrows with ZL/ZR while aiming", false, settingsChanged);
-    cycleArrows.Help = "Press L or R while aiming the bow to cycle between Normal, Fire, Ice, and Light Arrows.";
+    cycleArrows.Help = "While aiming the bow, tap ZL (Target) or ZR (Shield) to cycle between Normal, Fire, Ice, and Light arrows without equipping separate arrow slots.";
     qualityTab.Rows.push_back(std::move(cycleArrows));
     qualityTab.Rows.push_back(heading("Movement assists"));
     auto rollDash = PreferenceToggle("RollDash", "Roll dash", false, settingsChanged);

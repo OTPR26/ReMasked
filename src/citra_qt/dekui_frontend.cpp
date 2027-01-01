@@ -1624,6 +1624,7 @@ class SettingsDialog final : public QDialog {
                  QStringLiteral("stop_time_in_dungeons"));
             Bool(QStringLiteral("Cycle arrows with ZL/ZR while aiming"),
                  QStringLiteral("cycle_arrows"));
+            Note(box, QStringLiteral("While aiming the bow, tap ZL (Target) or ZR (Shield) to cycle between Normal, Fire, Ice, and Light arrows without equipping separate arrow slots."));
             Heading(box, QStringLiteral("Movement assists"));
             Bool(QStringLiteral("Roll dash"), QStringLiteral("roll_dash"));
             Bool(QStringLiteral("Swim burst"), QStringLiteral("swim_burst"));
