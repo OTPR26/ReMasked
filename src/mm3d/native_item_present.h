@@ -16,7 +16,8 @@ inline std::atomic<float> mask_help_spacing{6};
 inline std::atomic<bool> mask_enabled{true};
 inline std::array<GearMenu::AtomicPose,Count> mask_poses;
 template<class M> bool PresentLayout(M& m,U32 layout) {
-    return LayoutNamed(m,layout,"MenuItemPresen")||LayoutNamed(m,layout,"MenuMaskPresen");
+    return LayoutNamed(m,layout,"MenuItemPresen")||LayoutNamed(m,layout,"MenuMaskPresen")||
+           LayoutNamed(m,layout,"MenuPhotoPresen");
 }
 inline void Apply(const Options& o) {
     help_pose.x=o.help_pose.x;help_pose.y=o.help_pose.y;help_pose.scale=o.help_pose.scale;help_spacing=o.help_spacing;
@@ -56,6 +57,7 @@ struct Hook {
     bool transition_opening=false;
     bool upper_background=false;
     bool mask_menu=false;
+    bool photo_menu=false;
     bool Enabled() const {return mask_menu?mask_enabled.load():enabled.load();}
     unsigned icon_count=0;
     std::array<U32,24> icons{};
@@ -84,8 +86,9 @@ struct Hook {
     // and opacity here so its children (including text shadows) inherit it.
     template<class M> void BeginPromptPose(M& m,U32 layout) {
         prompt_pose_frames.emplace_back();
-        if(!PresentLayout(m,layout))return;
+        const bool items=LayoutNamed(m,layout,"MenuItemPresen");
         const bool masks=LayoutNamed(m,layout,"MenuMaskPresen");
+        if(!items&&!masks)return;
         if(!(masks?mask_enabled.load():enabled.load()))return;
         auto list=m.Read(layout+8+0x14),count=m.Read(layout+8+0x18);
         if(!list||count!=std::optional<U32>(1)||!Pointer(*list,4))return;
@@ -160,6 +163,66 @@ struct Hook {
         transition_x=ItemSlideInterpolation::Offset(opening,f,transition_travel);
         transitioning=true;
     }
+    template<class M> void ReadPhotoTransition(M& m) {
+        transitioning=false;transition_x=0;
+        auto players=m.Read(panel+0x14c),count=m.Read(panel+0x150);
+        if(!players||!count||*count>64||!Pointer(*players,*count*4))return;
+        for(unsigned i=0;i<*count;++i) {
+            auto player=m.Read(*players+i*4);if(!player||!Pointer(*player,0x18))continue;
+            auto anim=m.Read(*player+0xc),time=m.Read(*player+0x10);
+            if(!anim||!time||!Pointer(*anim,0x18))continue;
+            auto name=m.Read(*anim+8);if(!name)continue;
+            const bool opening=DialogueScale::Name(m,*name,"in_photo_presen_anim");
+            if(!opening&&!DialogueScale::Name(m,*name,"out_photo_presen_anim"))continue;
+            const float f=std::bit_cast<float>(*time);
+            if(!std::isfinite(f)||f<0||f>6)return;
+            transition_time=f;transition_travel=320.f;transition_opening=opening;
+            transition_x=ItemSlideInterpolation::Offset(opening,f,transition_travel);
+            transitioning=true;return;
+        }
+    }
+    template<class M> bool MovePhoto(M& m,U32 node,NativeInventory::Hook::Affine pose,std::vector<Write>& writes,std::vector<U32>& seen) {
+        if(transitioning) {
+            pose.tx+=transition_x;
+            auto wx=m.Read(node+0xec),wy=m.Read(node+0xfc),lx=m.Read(node+0x3c),ly=m.Read(node+0x40);
+            if(!wx||!wy||!lx||!ly)return false;
+            const float dx=std::bit_cast<float>(*wx)-std::bit_cast<float>(*lx);
+            const float dy=std::bit_cast<float>(*wy)-std::bit_cast<float>(*ly);
+            if(!std::isfinite(dx)||!std::isfinite(dy)||std::abs(dx)>512||std::abs(dy)>512)return false;
+            pose.tx-=pose.xx*dx+pose.xy*dy;pose.ty-=pose.yx*dx+pose.yy*dy;
+        }
+        return helper.Transform(m,node,writes,seen,pose);
+    }
+    template<class M> bool PreparePhoto(M& m,U32 layout,std::vector<Write>& writes) {
+        std::vector<U32> seen;
+        // Center the 224x152 pictograph frame above NPC dialogue on the 400x240 top screen.
+        constexpr float photo_scale=0.72f,prompt_scale=0.65f;
+        const NativeInventory::Hook::Affine photo_pose{
+            photo_scale,0,0,photo_scale,200.f-160.f*photo_scale,82.f-100.f*photo_scale};
+        const NativeInventory::Hook::Affine prompt_pose{
+            prompt_scale,0,0,prompt_scale,200.f-160.f*prompt_scale,16.f-224.f*prompt_scale};
+        if(layout!=panel)return MovePhoto(m,layout+8,photo_pose,writes,seen);
+        auto list=m.Read(layout+8+0x14),count=m.Read(layout+8+0x18);
+        if(!list||count!=std::optional<U32>(1)||!Pointer(*list))return false;
+        auto all=m.Read(*list);if(!all||!Named(m,*all,"all"))return false;
+        list=m.Read(*all+0x14);count=m.Read(*all+0x18);
+        if(!list||count!=std::optional<U32>(5)||!Pointer(*list,20))return false;
+        unsigned found=0;
+        constexpr std::array<const char*,5> names{
+            "dotted_line_g","presen_photo","disp_photo_name","btn_return_l","btn_decide_g"};
+        for(unsigned i=0;i<5;++i) {
+            auto child=m.Read(*list+4*i);if(!child)return false;
+            int role=-1;for(unsigned j=0;j<5;++j)if(Named(m,*child,names[j]))role=j;
+            if(role<0||(found&(1u<<role)))return false;found|=1u<<role;
+            if(role>=3) {
+                auto flags=m.Read(*child+0xd4);
+                if(!flags||!helper.Stage(m,writes,*child+0xd4,*flags&~1u))return false;
+            } else if(!MovePhoto(m,*child,role==2?prompt_pose:photo_pose,writes,seen)) {
+                return false;
+            }
+        }
+        return found==31;
+    }
     template<class M> bool Move(M& m,U32 node,unsigned part,std::vector<Write>& writes,std::vector<U32>& seen,int slot=-1) {
         const auto& p=frame[part];
         NativeInventory::Hook::Affine pose{p.scale,0,0,p.scale,p.x,p.y-(part==Background&&upper_background?240*p.scale:0)};
@@ -228,7 +291,7 @@ struct Hook {
     }
     template<class M> void Discover(M& m,U32 manager) {
         panel=owner=background=cursor=touch=0;background_draw=0;transitioning=false;transition_x=0;helper.brown_shadow_steps=0;icons.fill(0);routed.clear();
-        mask_menu=false;icon_count=0;
+        mask_menu=false;photo_menu=false;icon_count=0;
         if(!Pointer(manager,32))return;
         auto q=m.Read(manager+28);NativeInventory::Hook::Buckets entries;
         if(!q||!helper.ReadQueue(m,*q,entries))return;
@@ -236,8 +299,21 @@ struct Hook {
             if(panel){panel=0;return;}panel=entry;
         }
         if(!panel)return;
-        mask_menu=LayoutNamed(m,panel,"MenuMaskPresen");icon_count=mask_menu?24:20;
+        photo_menu=LayoutNamed(m,panel,"MenuPhotoPresen");
+        mask_menu=LayoutNamed(m,panel,"MenuMaskPresen");icon_count=photo_menu?0u:(mask_menu?24u:20u);
         if(!Enabled()){panel=0;return;}
+        if(photo_menu) {
+            for(auto& bucket:entries)for(auto entry:bucket)if(LayoutNamed(m,entry,"CursorItemCollect")) {
+                if(!cursor)cursor=entry;
+                else if(!touch)touch=entry;
+            }
+            ReadPhotoTransition(m);
+            std::vector<Write> preview;
+            if(!PreparePhoto(m,panel,preview)){panel=0;return;}
+            if(cursor){preview.clear();if(!PreparePhoto(m,cursor,preview)){panel=0;return;}}
+            if(touch){preview.clear();if(!PreparePhoto(m,touch,preview)){panel=0;return;}}
+            return;
+        }
         for(auto& bucket:entries)for(auto entry:bucket)if(LayoutNamed(m,entry,"ItemIconButton")) {
             auto binding=m.Read(entry+0x184);
             if(binding&&*binding>=0x100024&&m.Read(*binding+4)==std::optional<U32>(panel)){owner=*binding-0x24;break;}
@@ -274,15 +350,15 @@ struct Hook {
         for(unsigned p=0;p<16;++p) {
             std::vector<U32> keep;
             for(auto entry:from[p]) {
-                const bool move=screen==4?(m.Read(owner+4)==std::optional<U32>(entry)&&LayoutNamed(m,entry,"CommonBottomBg")):
+                const bool move=screen==4?(LayoutNamed(m,entry,"CommonBottomBg")&&(photo_menu||m.Read(owner+4)==std::optional<U32>(entry))):
                     entry==panel||entry==cursor||entry==touch||std::find(icons.begin(),icons.end(),entry)!=icons.end();
                 if(!move){keep.push_back(entry);continue;}
-                // Only the mask panel/title/controls belong on top. Remove its
+                // Only the mask/photo panel/title/controls belong on top. Remove its
                 // bottom-screen backdrop from this draw queue without copying it.
-                if(mask_menu&&screen==4)continue;
+                if((mask_menu||photo_menu)&&screen==4)continue;
                 for(auto& bucket:to)if(std::find(bucket.begin(),bucket.end(),entry)!=bucket.end())return;
                 if(screen==4){if(background)return;background=entry;}
-                std::vector<Write> preview;if(!Prepare(m,entry,preview))return;
+                std::vector<Write> preview;if(!(photo_menu?PreparePhoto(m,entry,preview):Prepare(m,entry,preview)))return;
                 if(screen==4) {
                     if(to[p].size()+2>32)return;
                     const auto& b=frame[Background];helper.frame_background={b.x+transition_x,b.y,b.scale};
@@ -318,7 +394,7 @@ struct Hook {
             if(!helper.PrepareBrownShadow(m,layout,background_draw++,writes))return;
         } else {
             upper_background=layout==background&&(background_draw++%2==1);
-            const bool ok=Prepare(m,layout,writes);upper_background=false;if(!ok)return;
+            const bool ok=photo_menu?PreparePhoto(m,layout,writes):Prepare(m,layout,writes);upper_background=false;if(!ok)return;
         }
         for(auto w:writes)m.Write(w.address,w.after);frames.back()=std::move(writes);
     }

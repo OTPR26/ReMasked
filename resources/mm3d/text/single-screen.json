@@ -718,30 +718,6 @@
       "source_hash": "f327539c20608d37"
     },
     {
-      "id": "05e6",
-      "run": 0,
-      "text": "Zoom out\n",
-      "source_hash": "c285a4f719ede074"
-    },
-    {
-      "id": "05e6",
-      "run": 1,
-      "text": "Zoom in\n",
-      "source_hash": "958810742ae3080f"
-    },
-    {
-      "id": "05e6",
-      "run": 2,
-      "text": "Move view\n",
-      "source_hash": "61d8203e7e3584b9"
-    },
-    {
-      "id": "05e6",
-      "run": 3,
-      "text": "Finish viewing",
-      "source_hash": "f54df8a81b13da6b"
-    },
-    {
       "id": "05f1",
       "run": 1,
       "text": "{Color:11}Zoom in for a closer look.\nTry looking near the {Color:1}Clock Tower{Color:11}.",
@@ -1268,12 +1244,6 @@
       "run": 0,
       "text": "Browse the goods.\n \n{Color:2}",
       "source_hash": "2228bd6797714205"
-    },
-    {
-      "id": "2a00",
-      "run": 0,
-      "text": "Move view                                           Finish",
-      "source_hash": "d9b4535b7ab7f3d9"
     },
     {
       "id": "2b5f",

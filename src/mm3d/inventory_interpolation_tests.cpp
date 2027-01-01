@@ -127,6 +127,18 @@ int main() {
         m.textures=1;m.state={1,1,1,0,15,0,1};m.tev[0]={238226995,0,0,0xff000000,0};
         m.tev[1]={0x0fff0fff,0,0,0xffffffff,0};m.stencil={1,0,0,255,255,2,2,2};m.alpha={1,4,204};
         Check(L::Identify(a,m)==0,"verified stencil restored");
+        auto stale_mask=m;
+        stale_mask.tev[0][3]=0x12345678u;
+        stale_mask.tev[1][3]=0x80204060u;
+        stale_mask.tev[2][1]=0x00100100u;
+        Check(L::Identify(a,stale_mask)==0,"lens stencil mask ignores stale const_color and unused modifiers");
+        stale_mask.tev[1][0]=0x0e330e33u;
+        Check(!L::Identify(a,stale_mask),"active second TEV stage still disqualifies stencil mask");
+        auto out_of_range=a;
+        out_of_range[20][0]=-1.51f;out_of_range[21][1]=-1.51f;out_of_range[22][2]=1.51f;
+        Check(!L::Identify(out_of_range,m),"lens scale above 1.5 remains rejected");
+        out_of_range[20][0]=-.24f;out_of_range[21][1]=-.24f;out_of_range[22][2]=.24f;
+        Check(!L::Identify(out_of_range,m),"lens scale below 0.25 remains rejected");
         m.stencil[4]=0;
         Check(!L::Identify(a,m),"stencil reader is not a lens mask writer");
     }
