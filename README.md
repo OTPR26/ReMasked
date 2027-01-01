@@ -10,6 +10,20 @@ Majora ReMasked builds on [tgacquin’s DekUI](https://github.com/tgacquin/mm3d-
 
 ![Majora ReMasked masks](src/android/app/src/main/res/drawable-nodpi/dekui_launcher_masks.png)
 
+## What’s new in [0.5.1](https://github.com/OTPR26/ReMasked/releases/tag/v0.5.1)
+
+- **Gameplay:** Freeze the three-day clock inside temples and their boss rooms, choose Normal, 2×, or Instant dialogue, and enable Roll dash, Swim burst, or Climb hop.
+- **Archery:** While aiming, tap ZL or ZR to cycle between the arrow types you own.
+- **Apple TV:** Switching tabs keeps only the current tab highlighted. If saves conflict at startup, choose **Use iCloud saves** or **Use Apple TV saves** under **Save conflict**. The choice applies to all slots for that conflict.
+
+## Settings, Save Editor, and Progress Tracker
+
+Open **Settings** from the launcher or while playing. Use L/R on a controller to change tabs. Select a category on the left to see its options on the right.
+
+- **Editor** lets you change inventory, masks, equipment, and dungeon progress. Live edits apply immediately. Save in-game to keep them. On desktop, you can also edit a file from the launcher and confirm before overwriting it. Back up your save first, since changing quest items can affect story events.
+- **Progress** shows completion counts and item icons. Turn on **Show only missing** to narrow the checklist.
+- **Accessibility** includes high-contrast Settings and options to silence low-health beeps and Tatl reminders.
+
 ## Features
 
 - **Single-screen presentation:** Single-screen gear, masks, items, maps, file select, and Bombers’ Notebook inherited from DekUI, with a full-screen launcher and in-game Settings menu for touch, mouse, and controllers.
@@ -32,6 +46,13 @@ Majora ReMasked builds on [tgacquin’s DekUI](https://github.com/tgacquin/mm3d-
 4. For **PAK**, **Adult Link**, **Dark Link**, or **Twilight Princess Link** mods, open **Settings → Mods** before starting gameplay.
 
 No game ROM, imported player model, imported voices, save file, or personal texture pack is supplied with the release. Generated assets stay on your device. Changing player model, tunic, sword, or voice selection requires restarting gameplay. See [setup](docs/android/SETUP.md) for details.
+
+## Building 0.5.1 from source
+
+Use the [0.5.1 release downloads](https://github.com/OTPR26/ReMasked/releases/tag/v0.5.1) for source archives with pinned dependencies. The default branch hosts the project overview and is not the source for every download.
+
+- [Android source revision](https://github.com/OTPR26/ReMasked/tree/1f9b215142de5ae221968ff96d51b40e15ff7954)
+- [Desktop, iOS, and tvOS source revision](https://github.com/OTPR26/ReMasked/tree/2c624099f737555d55b1b8f14f87b2ac8052ab31)
 
 ## Credits and license
 
