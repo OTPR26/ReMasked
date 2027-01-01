@@ -12,6 +12,9 @@
 #include "mm3d/camera_instruction_probe.h"
 #include "mm3d/form_camera.h"
 #include "mm3d/fast_time.h"
+#include "mm3d/dialogue_speed.h"
+#include "mm3d/arrow_cycle.h"
+#include "mm3d/movement_assists.h"
 #include "mm3d/pictograph.h"
 #include "mm3d/camera_live.h"
 #include "mm3d/camera_distance.h"
@@ -92,6 +95,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/process.h"
 #endif
+#include <chrono>
 #include <csignal>
 #include <cstring>
 #include <dynarmic/interface/A32/a32.h>
@@ -130,6 +134,11 @@ static_assert(MM3D::AdultStickContact::FirstSVC >= MM3D::PlayerModelScale::First
 static_assert(MM3D::PlayerModelScale::FirstSVC >= MM3D::CameraDistance::FirstSVC + MM3D::CameraDistance::Loads.size() ||
               MM3D::PlayerModelScale::FirstSVC + MM3D::PlayerModelScale::PCs.size() <= MM3D::CameraDistance::FirstSVC,
               "Player model scale and Camera Distance hook IDs must not overlap");
+static_assert(MM3D::DialogueSpeed::SVC > MM3D::Pictograph::SVC &&
+              MM3D::ArrowCycle::FirstSVC > MM3D::DialogueSpeed::SVC &&
+              MM3D::MovementAssists::FirstSVC >= MM3D::ArrowCycle::FirstSVC + 2 &&
+              MM3D::MovementAssists::FirstSVC + 2 < MM3D::DeathPenalties::SceneSoundSVC,
+              "QoL hook IDs must not overlap");
 #endif
 namespace Core {
 
@@ -210,6 +219,8 @@ public:
     }
 
     MM3D::DialogueScale::Hook dialogue_hook;
+    MM3D::ArrowCycle::Hook arrow_cycle_hook;
+    MM3D::MovementAssists::RollDashState roll_dash_state;
     MM3D::CameraWriter::Instruction camera_instruction;
     void TraceCameraWrite(VAddr address, std::uint32_t value) {
         if(!parent.camera_tracing || !MM3D::CameraWriter::active.load() ||
@@ -344,6 +355,24 @@ public:
             const auto process=parent.system.Kernel().GetCurrentProcess();
             if(process&&process->codeset&&MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id)&&MM3D::FastTime::CodeMatches(code))
                 return MM3D::FastTime::Instruction(vaddr,*instruction);
+        }
+        if(instruction&&MM3D::DialogueSpeed::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id)&&MM3D::DialogueSpeed::CodeMatches(code))
+                return MM3D::DialogueSpeed::Instruction(vaddr,*instruction);
+        }
+        if(instruction&&MM3D::ArrowCycle::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id)&&MM3D::ArrowCycle::CodeMatches(code))
+                return MM3D::ArrowCycle::Instruction(vaddr,*instruction);
+        }
+        if(instruction&&MM3D::MovementAssists::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&MM3D::RomRegion::UsesRemaskedPresentation(process->codeset->program_id)&&MM3D::MovementAssists::CodeMatches(code))
+                return MM3D::MovementAssists::Instruction(vaddr,*instruction);
         }
         if(instruction&&MM3D::NativeStartup::Instruction(vaddr,*instruction)!=*instruction) {
             struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
@@ -798,8 +827,15 @@ public:
             struct GuestMemory {Memory::MemorySystem& memory;
                 std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
                 void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
-            MM3D::MovementSpeed::Apply(guest,parent.jit->Regs(),parent.jit->ExtRegs(),swi-MM3D::MovementSpeed::FirstSVC,
-                MM3D::MovementSpeed::walk.load(),MM3D::MovementSpeed::climb.load(),MM3D::MovementSpeed::swim.load());
+            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const unsigned hook = swi - MM3D::MovementSpeed::FirstSVC;
+            const auto& regs = parent.jit->Regs();
+            const float swim_assist = hook < 3 ? MM3D::MovementAssists::burst_input.SwimFactor(regs[0], now_us) : 1.f;
+            const float climb_assist = hook == 3 ? MM3D::MovementAssists::burst_input.ClimbFactor(regs[4], now_us) : 1.f;
+            MM3D::MovementSpeed::Apply(guest,parent.jit->Regs(),parent.jit->ExtRegs(),hook,
+                MM3D::MovementSpeed::walk.load(),MM3D::MovementSpeed::climb.load(),MM3D::MovementSpeed::swim.load(),
+                swim_assist,climb_assist);
             return;
         }
         if(swi>=MM3D::BottleHealing::FirstSVC&&swi<MM3D::BottleHealing::FirstSVC+3) {
@@ -833,7 +869,22 @@ public:
             struct Guest {Memory::MemorySystem& memory;
                 std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
                 void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
-            MM3D::FastTime::Update(guest,parent.jit->Regs(),swi,MM3D::FastTime::enabled.load());
+            MM3D::FastTime::Update(guest,parent.jit->Regs(),swi,
+                MM3D::FastTime::enabled.load(),MM3D::FastTime::stop_in_dungeons.load());
+            return;
+        }
+        if(swi==MM3D::DialogueSpeed::SVC) {
+            MM3D::DialogueSpeed::Apply(parent.jit->ExtRegs(),MM3D::DialogueSpeed::mode.load());
+            return;
+        }
+        if(swi>=MM3D::ArrowCycle::FirstSVC&&swi<MM3D::ArrowCycle::FirstSVC+2) {
+            arrow_cycle_hook.Handle(parent.jit->Regs(),swi);
+            return;
+        }
+        if(swi>=MM3D::MovementAssists::FirstSVC&&swi<MM3D::MovementAssists::FirstSVC+2) {
+            struct Guest {Memory::MemorySystem& memory;
+                std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} guest{memory};
+            roll_dash_state.Handle(guest,parent.jit->Regs(),swi);
             return;
         }
         if(swi==MM3D::Difficulty::SpawnSVC) {

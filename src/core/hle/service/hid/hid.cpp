@@ -6,6 +6,7 @@
 #ifdef ENABLE_MM3D_GAME_FOLDER
 #include "mm3d/diagnostics.h"
 #endif
+#include <chrono>
 #include <cmath>
 #include <numeric>
 #include <boost/serialization/array.hpp>
@@ -15,6 +16,7 @@
 #include "common/logging/log.h"
 #include "core/3ds.h"
 #include "core/core.h"
+#include "core/memory.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/event.h"
 #include "core/hle/kernel/handle_table.h"
@@ -32,6 +34,8 @@
 #include "mm3d/classic_saving.h"
 #include "mm3d/ocarina_input.h"
 #include "mm3d/file_select_input.h"
+#include "mm3d/arrow_cycle.h"
+#include "mm3d/movement_assists.h"
 #endif
 
 SERVICE_CONSTRUCT_IMPL(Service::HID::Module)
@@ -179,6 +183,22 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         MM3D::OcarinaInput::Filter(state.hex);
         MM3D::ClassicSaving::FilterArrivalPad(state.hex,circle_pad_x,circle_pad_y);
         MM3D::FileSelectInput::Filter(state.hex,circle_pad_x,circle_pad_y);
+        {
+            struct GuestMem {
+                Memory::MemorySystem& mem;
+                std::optional<u32> Read(u32 at) const { return mem.Read32OrNullopt(at); }
+            } guest{system.Memory()};
+            bool live_pad = true;
+#ifdef ENABLE_MM3D_GAME_FOLDER
+            if (MM3D::overlay_visible.load()) live_pad = false;
+#endif
+            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            u32 filtered = state.hex;
+            MM3D::ArrowCycle::input.Filter(guest, filtered, live_pad);
+            state.hex = filtered;
+            MM3D::MovementAssists::burst_input.Filter(guest, state.hex, live_pad, now_us);
+        }
 #endif
 
         mem->pad.current_state.hex = state.hex;
@@ -301,6 +321,22 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         MM3D::OcarinaInput::Filter(state.hex);
         MM3D::ClassicSaving::FilterArrivalPad(state.hex,circle_pad_x,circle_pad_y);
         MM3D::FileSelectInput::Filter(state.hex,circle_pad_x,circle_pad_y);
+        {
+            struct GuestMem {
+                Memory::MemorySystem& mem;
+                std::optional<u32> Read(u32 at) const { return mem.Read32OrNullopt(at); }
+            } guest{system.Memory()};
+            bool live_pad = true;
+#ifdef ENABLE_MM3D_GAME_FOLDER
+            if (MM3D::overlay_visible.load()) live_pad = false;
+#endif
+            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            u32 filtered = state.hex;
+            MM3D::ArrowCycle::input.Filter(guest, filtered, live_pad);
+            state.hex = filtered;
+            MM3D::MovementAssists::burst_input.Filter(guest, state.hex, live_pad, now_us);
+        }
 #endif
 
 #ifdef ENABLE_MM3D_GAME_FOLDER

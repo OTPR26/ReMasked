@@ -8,14 +8,16 @@
 
 namespace MM3D::FastTime {
 using U32 = std::uint32_t;
-inline std::atomic_bool enabled{false};
+inline std::atomic_bool enabled{false}, stop_in_dungeons{false};
 constexpr U32 FirstSVC = 0xfffb80;
 constexpr U32 StaticPointer = 0x66889c;
 constexpr U32 Common = 0x7751d8;
+constexpr U32 ExtraTimeSpeed = Common + 0x10; // SaveData::extra_time_speed is -1 during Inverted Time.
 constexpr U32 SceneSpeedOffset = 0x86b2;
 constexpr U32 UpdatePC = 0x172a24;
 constexpr U32 ScenePC = 0x40c660;
 constexpr U32 InvertedPC = 0x7cfb84;
+constexpr U32 AfterClockTick = 0x172a68; // Native clock-paused branch destination.
 struct Hook { U32 pc, word; };
 constexpr std::array Hooks{
     Hook{UpdatePC, 0xe1d023b2},   // LDRH r2,[r0,#0x32]
@@ -66,10 +68,35 @@ inline U32 LiveRate(U32 current, U32 scene, bool fast) {
     if ((current != 2 && current != 3) || (scene != 3 && scene != 5)) return current;
     return fast || scene == 5 ? 3u : 2u;
 }
-template<class M, class R> void Update(M& m, R& r, U32 svc, bool fast) {
+// MM3D SceneId values for each main temple and its boss arena.
+constexpr bool TempleScene(U32 scene) {
+    switch (scene) {
+    case 0x1b: case 0x1f: // Woodfall, Odolwa
+    case 0x21: case 0x44: // Snowhead, Goht
+    case 0x49: case 0x5f: // Great Bay, Gyorg
+    case 0x16: case 0x18: case 0x36: // Stone Tower (both orientations), Twinmold
+        return true;
+    default:
+        return false;
+    }
+}
+template<class M, class R> void Update(M& m, R& r, U32 svc, bool fast, bool stop_in_temples = false) {
     if (svc == FirstSVC) {
         const auto speed = Half(m, r[0] + 0x32);
         if (speed) {
+            // Skip the ordinary clock tick as a unit, including the schedule
+            // increment and inverted-song correction. Leave the configured
+            // rate intact so an exit or live toggle resumes it immediately.
+            if (stop_in_temples && (*speed == 2 || *speed == 3)) {
+                const auto scene = Half(m, r[4] + 0x148);
+                if (scene && TempleScene(*scene)) {
+                    const auto extra = m.Read(ExtraTimeSpeed);
+                    if (extra == 0u || extra == 0xffffffffu) {
+                        r[15] = AfterClockTick;
+                        return;
+                    }
+                }
+            }
             auto rate = *speed;
             if (const auto scene = Half(m, r[4] + SceneSpeedOffset))
                 rate = LiveRate(rate, *scene, fast);
@@ -90,7 +117,7 @@ template<class M, class R> void Update(M& m, R& r, U32 svc, bool fast) {
         if (!fast || !time || r[4] != Common) return;
         const auto pointer = m.Read(StaticPointer);
         const auto speed = pointer ? Half(m, *pointer + 0x32) : std::nullopt;
-        const auto extra = m.Read(Common + 0x10);
+        const auto extra = m.Read(ExtraTimeSpeed);
         if (speed != 3u || extra != 0xffffffffu) return;
         // Reached only when Restoration's ShouldSlowTime() is true. Base 3 plus
         // extra -1 is 2; subtract 1 every tick to get 1/3 of the fast base rate.

@@ -58,6 +58,12 @@ struct Settings {
     bool world_ends_on_death = false;
     bool advance_six_hours_on_death = false;
     bool fast_time = false;
+    bool stop_time_in_dungeons = false;
+    int dialogue_speed = 0;
+    bool cycle_arrows = false;
+    bool roll_dash = false;
+    bool swim_burst = false;
+    bool climb_hop = false;
     bool double_prices = false;
     int price_multiplier = 2;
     bool accurate_hle_audio = true;

@@ -42,6 +42,9 @@
 #include "mm3d/prop_draw_distance.h"
 #include "mm3d/death_penalties.h"
 #include "mm3d/fast_time.h"
+#include "mm3d/dialogue_speed.h"
+#include "mm3d/arrow_cycle.h"
+#include "mm3d/movement_assists.h"
 #include "mm3d/prices.h"
 #include "mm3d/single_screen_text.h"
 #include "mm3d/movement_speed.h"
@@ -174,6 +177,12 @@ void ApplyPresentationSettings(const Settings& settings) {
     DeathPenalties::world_ends.store(settings.world_ends_on_death);
     DeathPenalties::advance_six_hours.store(settings.advance_six_hours_on_death);
     FastTime::enabled.store(settings.fast_time);
+    FastTime::stop_in_dungeons.store(settings.stop_time_in_dungeons);
+    DialogueSpeed::mode.store(settings.dialogue_speed);
+    ArrowCycle::enabled.store(settings.cycle_arrows);
+    MovementAssists::roll_dash.store(settings.roll_dash);
+    MovementAssists::swim_burst.store(settings.swim_burst);
+    MovementAssists::climb_hop.store(settings.climb_hop);
     InventoryMenu::Apply(settings.inventory_menu);
     PauseCapture::enabled.store(MemoryPolicy::AllowHighResPause(settings.inventory_menu.high_res_pause));
     NativeNotebook::Apply(settings.notebook_live);
@@ -1140,6 +1149,32 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
             }
             hover_help("Disables regular Tatl reminders on the D-pad. Alarms you set in the notebook still appear.");
+            ImGui::SeparatorText("Quality of Life");
+            static constexpr const char* kDialogueSpeeds[]={"Normal","2x","Instant"};
+            if(ImGui::Combo("Dialogue speed",&state.settings.dialogue_speed,kDialogueSpeeds,3)) {
+                DialogueSpeed::mode.store(state.settings.dialogue_speed);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
+            if(AndroidMenuStyle::Checkbox("Freeze time in temples & boss rooms",&state.settings.stop_time_in_dungeons)) {
+                FastTime::stop_in_dungeons.store(state.settings.stop_time_in_dungeons);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
+            if(AndroidMenuStyle::Checkbox("Cycle arrows with L/R while aiming",&state.settings.cycle_arrows)) {
+                ArrowCycle::enabled.store(state.settings.cycle_arrows);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
+            if(AndroidMenuStyle::Checkbox("Roll dash",&state.settings.roll_dash)) {
+                MovementAssists::roll_dash.store(state.settings.roll_dash);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
+            if(AndroidMenuStyle::Checkbox("Swim burst",&state.settings.swim_burst)) {
+                MovementAssists::swim_burst.store(state.settings.swim_burst);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
+            if(AndroidMenuStyle::Checkbox("Climb hop",&state.settings.climb_hop)) {
+                MovementAssists::climb_hop.store(state.settings.climb_hop);
+                state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
+            }
         };
         const auto difficulty_controls=[&]() {
             int multiplier=state.settings.damage_multiplier;

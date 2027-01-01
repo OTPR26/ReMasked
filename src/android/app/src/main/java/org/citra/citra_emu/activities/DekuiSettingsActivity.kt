@@ -833,7 +833,20 @@ class DekuiSettingsActivity : AppCompatActivity() {
                 number("Swim speed (x)","swim_speed",1f,.5f,3f,.25f,format=::multiplier)
                 addButton("Reset movement speeds") { update("walk_speed" to 1f,"climb_speed" to 1f,"swim_speed" to 1f);render() }
                 note("1x is normal speed. Walk affects grounded movement; climb affects ladders and vines. Swim includes underwater movement.")
-                bool("Disable low-heart beeping","disable_low_health_beep");bool("Disable Tatl reminders","disable_tatl_reminders") }
+                bool("Disable low-heart beeping","disable_low_health_beep");bool("Disable Tatl reminders","disable_tatl_reminders")
+                section("Dialogue and combat")
+                val dialogueLabels = listOf("Normal", "2×", "Instant")
+                val dialogueSpeed = store.read().optInt("dialogue_speed", 0).coerceIn(0, 2)
+                choice("Dialogue speed", dialogueLabels, dialogueSpeed) {
+                    update("dialogue_speed" to it); render()
+                }
+                bool("Freeze time in temples & boss rooms", "stop_time_in_dungeons")
+                bool("Cycle arrows with L/R while aiming", "cycle_arrows")
+                section("Movement assists")
+                bool("Roll dash", "roll_dash")
+                bool("Swim burst", "swim_burst")
+                bool("Climb hop", "climb_hop")
+                note("Roll dash: hold A after rolling to sprint. Swim burst and climb hop: tap B while surface swimming or climbing.") }
             "Cheats" -> cheats()
             "Editor", "Progress" -> saveTools(name == "Editor")
             "Accessibility" -> {
