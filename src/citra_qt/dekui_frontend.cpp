@@ -1619,10 +1619,10 @@ class SettingsDialog final : public QDialog {
             Choice(QStringLiteral("Dialogue speed"),
                    {QStringLiteral("Normal"), QStringLiteral("2×"), QStringLiteral("Instant")},
                    std::clamp(Presentation().value(QStringLiteral("dialogue_speed")).toInt(0), 0, 2),
-                   [this](int idx) { Set(QStringLiteral("dialogue_speed"), idx); });
+                   [](int idx) { Set(QStringLiteral("dialogue_speed"), idx); });
             Bool(QStringLiteral("Freeze time in temples & boss rooms"),
                  QStringLiteral("stop_time_in_dungeons"));
-            Bool(QStringLiteral("Cycle arrows with L/R while aiming"),
+            Bool(QStringLiteral("Cycle arrows with ZL/ZR while aiming"),
                  QStringLiteral("cycle_arrows"));
             Heading(box, QStringLiteral("Movement assists"));
             Bool(QStringLiteral("Roll dash"), QStringLiteral("roll_dash"));

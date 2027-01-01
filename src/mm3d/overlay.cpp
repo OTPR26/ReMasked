@@ -1232,7 +1232,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
             }
             hover_help("Pauses the 3-day clock inside the four main temples and their boss rooms.");
-            if(AndroidMenuStyle::Checkbox("Cycle arrows with L/R while aiming",&state.settings.cycle_arrows)) {
+            if(AndroidMenuStyle::Checkbox("Cycle arrows with ZL/ZR while aiming",&state.settings.cycle_arrows)) {
                 ArrowCycle::enabled.store(state.settings.cycle_arrows);
                 state.status=state.settings.Save(state.directory+"presentation.json")?"QOL setting saved":"QOL save FAILED";
             }
