@@ -29,18 +29,25 @@ inline std::optional<unsigned> Identify(const Values& u,const Material& m) {
     const std::array<std::array<float,4>,3> model{{{-scale,0,0,200},{0,-scale,0,120},{0,0,scale,-1200}}};
     for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)
         if(!Near(u[20+r][c],model[r][c]))return {};
-    Tev expected{};
-    for(auto& t:expected)t={0x0fff0fff,0,0,0xffffffff,0};
+    // Inactive PICA TEV stages set to Replace(Previous) ignore stale const_color
+    // and unused source1/source2 modifiers left behind by earlier scene draws.
+    const auto passthrough=[&](unsigned first) {
+        for(unsigned i=first;i<m.tev.size();++i)
+            if(m.tev[i][0]!=0x0fff0fffu || (m.tev[i][1]&0x000f000fu)!=0 ||
+               m.tev[i][2]!=0 || m.tev[i][4]!=0)return false;
+        return true;
+    };
     if(m.textures==1 && m.state==std::array<unsigned,7>{1,1,1,0,15,0,1}) {
         const unsigned ref=m.stencil[2];
         if(ref>1||m.stencil!=std::array<unsigned,8>{1,0,ref,255,255,2,2,2}||
            m.alpha!=std::array<unsigned,3>{1,ref?7u:4u,204})return {};
-        expected[0]={238226995,0,0,0xff000000,0};
-        if(m.tev==expected)return ref;
+        // Stage 0 is Replace(Texture0), so its const_color is unused as well.
+        if(m.tev[0][0]==238226995u && (m.tev[0][1]&0x000f000fu)==0 &&
+           m.tev[0][2]==0 && m.tev[0][4]==0 && passthrough(1))return ref;
     } else if(m.textures==3 && m.state==std::array<unsigned,7>{1,6,7,0,15,1,0} && !m.alpha[0]) {
-        expected[0]={238945091,131072,65545,0xff000000,1};
-        expected[1]={250547951,0,65537,1721303193,0};
-        if(m.tev==expected)return 2;
+        constexpr std::array<std::uint32_t,5> s0{238945091u,131072u,65545u,0xff000000u,1u};
+        constexpr std::array<std::uint32_t,5> s1{250547951u,0u,65537u,1721303193u,0u};
+        if(m.tev[0]==s0 && m.tev[1]==s1 && passthrough(2))return 2;
     }
     return {};
 }

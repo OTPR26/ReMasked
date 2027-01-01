@@ -760,7 +760,11 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     const bool has_stencil = regs.framebuffer.HasStencil();
 
     const bool write_color_fb = shadow_rendering || pipeline_info.GetFinalColorWriteMask(instance);
-    const bool write_depth_fb = pipeline_info.IsDepthWriteEnabled();
+    const bool write_depth_fb =
+        (pipeline_info.state.depth_stencil.depth_test_enable &&
+         pipeline_info.state.depth_stencil.depth_write_enable) ||
+        (has_stencil && pipeline_info.state.depth_stencil.stencil_test_enable &&
+         pipeline_info.dynamic_info.stencil_write_mask != 0);
     const bool using_color_fb =
         regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress() != 0 && write_color_fb;
 #ifdef ENABLE_MM3D_PRESENTATION

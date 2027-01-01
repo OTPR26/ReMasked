@@ -9,6 +9,11 @@ from pathlib import Path
 from single_screen_text import SPEC, compile_messages, decode, messages
 
 CONTROLLER_ICONS = {1,2,3,4,5,6,8,10,12,17,18,19,20,21,23,24,27,28,30,31,32,45,46,53}
+# On-screen telescope control legends must keep their exact native icon order.
+HUD_CONTROL_LEGENDS = {
+    0x05e6: [3, 1, 17, 2],  # X (Zoom out), A (Zoom in), Stick (Move), B (Quit)
+    0x2a00: [17, 2],        # Stick (Move), B (Quit)
+}
 EXACT_BUTTONS = re.compile(r'\b(?:(?i:buttons?)|START|SELECT|ZR|ZL|L-Targeting)\b')
 
 def check(data, spec):
@@ -42,7 +47,11 @@ def check(data, spec):
             continue
         text = ''.join(t for t in tokens if isinstance(t,str))
         assert not EXACT_BUTTONS.search(text), (hex(mid), text)
-        assert not any(isinstance(t,tuple) and t[0]==0x25 and t[1] in CONTROLLER_ICONS for t in tokens), hex(mid)
+        if mid in HUD_CONTROL_LEGENDS:
+            icons = [t[1] for t in tokens if isinstance(t,tuple) and t[0]==0x25 and t[1] in CONTROLLER_ICONS]
+            assert icons == HUD_CONTROL_LEGENDS[mid], (hex(mid), icons, HUD_CONTROL_LEGENDS[mid])
+        else:
+            assert not any(isinstance(t,tuple) and t[0]==0x25 and t[1] in CONTROLLER_ICONS for t in tokens), hex(mid)
     # Unrelated map-location icons and the credits logo must not be removed.
     for mid, _, _, _, tokens, raw in rows:
         retained = lambda ts: Counter(t[1] for t in ts if isinstance(t,tuple) and t[0]==0x25 and t[1] not in CONTROLLER_ICONS)
