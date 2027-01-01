@@ -12,6 +12,7 @@ std::string Row::ValueText() const {
     case RowKind::Toggle:
         return Value != 0 ? "On" : "Off";
     case RowKind::Choice:
+        if (!ChoicePrompt.empty()) return ChoicePrompt;
         if (Choices.empty()) return {};
         return Choices[static_cast<std::size_t>(std::clamp<int>(Value, 0, static_cast<int>(Choices.size()) - 1))];
     case RowKind::Number:
@@ -171,7 +172,7 @@ void Model::OpenChoices() {
     const auto* row = CurrentRow();
     if (row && row->Enabled && row->Kind == RowKind::Choice && !row->Choices.empty()) {
         mInChoices = true;
-        mChoice = static_cast<std::size_t>(row->Value);
+        mChoice = static_cast<std::size_t>(std::max(0, row->Value));
     }
 }
 
@@ -247,7 +248,7 @@ void Model::RefreshRow(Row& row) {
     row.Enabled = !row.Available || row.Available();
     if (row.Read) row.Value = row.Read();
     if (row.Kind == RowKind::Choice && !row.Choices.empty()) {
-        row.Value = std::clamp<int>(row.Value, 0, static_cast<int>(row.Choices.size()) - 1);
+        row.Value = row.ChoicePrompt.empty() ? std::clamp<int>(row.Value, 0, static_cast<int>(row.Choices.size()) - 1) : -1;
     } else if (row.Kind == RowKind::Number) {
         row.Value = std::clamp(row.Value, row.Minimum, row.Maximum);
     } else if (row.Kind == RowKind::Toggle) {
@@ -294,6 +295,7 @@ void Model::Adjust(int direction) {
         Apply(*row, row->Value != 0 ? 0 : 1);
         break;
     case RowKind::Choice: {
+        if (!row->ChoicePrompt.empty()) { OpenChoices(); return; }
         const int count = static_cast<int>(row->Choices.size());
         if (count == 0) return;
         int value = row->Value;

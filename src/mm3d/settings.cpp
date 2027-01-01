@@ -321,6 +321,12 @@ bool Settings::Load(const QString& path) {
     world_ends_on_death=object.value("world_ends_on_death").toBool(false);
     advance_six_hours_on_death=object.value("advance_six_hours_on_death").toBool(false);
     fast_time=object.value("fast_time").toBool(false);
+    stop_time_in_dungeons=object.value("stop_time_in_dungeons").toBool(false);
+    dialogue_speed=std::clamp(object.value("dialogue_speed").toInt(0),0,2);
+    cycle_arrows=object.value("cycle_arrows").toBool(false);
+    roll_dash=object.value("roll_dash").toBool(false);
+    swim_burst=object.value("swim_burst").toBool(false);
+    climb_hop=object.value("climb_hop").toBool(false);
     prop_draw_distance=ActorDrawDistance::Clamp(float(object.value("prop_draw_distance").toDouble(1.)));
     actor_draw_distance=ActorDrawDistance::Clamp(float(object.value("actor_draw_distance").toDouble(1.)));
     weaker_enhanced_defense=object.value("weaker_enhanced_defense").toBool(false);
@@ -469,6 +475,12 @@ bool Settings::Save(const QString& path) const {
     object.insert("player_hud_banner_y",player_hud.banner_y);
     object.insert("player_hud_hide_minimap",player_hud.hide_minimap);
     object.insert("mute_music",mute_music);
+    object.insert("stop_time_in_dungeons",stop_time_in_dungeons);
+    object.insert("dialogue_speed",dialogue_speed);
+    object.insert("cycle_arrows",cycle_arrows);
+    object.insert("roll_dash",roll_dash);
+    object.insert("swim_burst",swim_burst);
+    object.insert("climb_hop",climb_hop);
     object.insert("high_contrast_settings",high_contrast_settings);
     object.insert("disable_low_health_beep",disable_low_health_beep);
     for(unsigned i=0;i<6;++i) {

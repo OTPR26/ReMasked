@@ -102,11 +102,19 @@ static std::string FallbackHelp(const Menu::Row& row) {
 @interface ReMaskedSettingsTab : UIButton
 @end
 @implementation ReMaskedSettingsTab
+#if TARGET_OS_TV
+// Shoulder navigation owns selection. UIKit focus can lag behind a tab change.
+- (BOOL)canBecomeFocused { return NO; }
+#endif
 - (void)setSelected:(BOOL)value { [super setSelected:value]; [self setNeedsDisplay]; }
 - (void)setHighlighted:(BOOL)value { [super setHighlighted:value]; [self setNeedsDisplay]; }
 - (void)drawRect:(CGRect)rect {
     [super drawRect:rect];
+#if TARGET_OS_TV
+    if (!self.selected) return;
+#else
     if (!self.selected && !self.highlighted && !self.focused) return;
+#endif
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGFloat r, g, b;
@@ -1413,6 +1421,10 @@ static std::string FallbackHelp(const Menu::Row& row) {
     for (UIButton* button in self.tabs.arrangedSubviews) {
         const BOOL sel = (button.tag == NSInteger(_model->TabIndex()));
         button.selected = sel;
+#if TARGET_OS_TV
+        button.highlighted = NO;
+        [button setNeedsDisplay];
+#endif
         button.titleLabel.font = Font(14.5, sel);
     }
 

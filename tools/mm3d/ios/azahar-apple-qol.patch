@@ -1,0 +1,205 @@
+diff --git a/src/citra_libretro/remasked_settings_bridge.h b/src/citra_libretro/remasked_settings_bridge.h
+index ec84a7f..063e3d4 100644
+--- a/src/citra_libretro/remasked_settings_bridge.h
++++ b/src/citra_libretro/remasked_settings_bridge.h
+@@ -9,7 +9,9 @@ inline constexpr unsigned RemaskedGetSettings = RETRO_ENVIRONMENT_PRIVATE | 2;
+ 
+ struct RemaskedGameplayOptions {
+     bool disableBomberApproach = false, swordActivateOwls = false, classicDoubleTime = false;
+-    bool fastTime = false, weakerEnhancedDefense = false;
++    bool fastTime = false, stopTimeInDungeons = false, weakerEnhancedDefense = false;
++    bool cycleArrows = false, rollDash = false, swimBurst = false, climbHop = false;
++    int dialogueSpeed = 0;
+     bool disableHeartDrops = false, disableRupeeDrops = false, disableFairyDrops = false;
+     bool disableMagicDrops = false, disableAmmoPickups = false;
+     bool loseRupeesOnDeath = false, endWorldOnDeath = false, advanceTimeOnDeath = false;
+diff --git a/src/core/arm/fastinterp/remasked_gameplay.h b/src/core/arm/fastinterp/remasked_gameplay.h
+index 60e2725..1206d71 100644
+--- a/src/core/arm/fastinterp/remasked_gameplay.h
++++ b/src/core/arm/fastinterp/remasked_gameplay.h
+@@ -11,6 +11,9 @@
+ #include "mm3d/death_penalties.h"
+ #include "mm3d/difficulty.h"
+ #include "mm3d/fast_time.h"
++#include "mm3d/dialogue_speed.h"
++#include "mm3d/arrow_cycle.h"
++#include "mm3d/movement_assists.h"
+ #include "mm3d/native_inventory.h"
+ #include "mm3d/owl_sword.h"
+ #include "mm3d/prices.h"
+@@ -24,6 +27,12 @@ inline void Apply(const RemaskedGameplayOptions& options) {
+     OwlIntro::disabled = OwlSword::enabled = options.swordActivateOwls;
+     ClassicDoubleTime::enabled = options.classicDoubleTime;
+     FastTime::enabled = options.fastTime;
++    FastTime::stop_in_dungeons = options.stopTimeInDungeons;
++    DialogueSpeed::mode = std::clamp(options.dialogueSpeed, 0, 2);
++    ArrowCycle::enabled = options.cycleArrows;
++    MovementAssists::roll_dash = options.rollDash;
++    MovementAssists::swim_burst = options.swimBurst;
++    MovementAssists::climb_hop = options.climbHop;
+     ClassicSaving::enabled = options.classicSaving;
+     Difficulty::damage_multiplier = std::clamp(options.damageMultiplier, 1, 16);
+     Difficulty::weaker_enhanced_defense = options.weakerEnhancedDefense;
+@@ -61,11 +70,12 @@ inline U32 PriceInstruction(U32 pc, U32 word) {
+     return (word & 0xf0000000) | 0x0f000000 | (Prices::FirstSVC + *it);
+ }
+ 
+-inline constexpr std::array<Matcher, 11> Matchers{
++inline constexpr std::array<Matcher, 14> Matchers{
+     BomberApproach::Instruction, BottleHealing::Instruction, Difficulty::Instruction,
+     Difficulty::SpawnInstruction, DeathPenalties::Instruction, OwlIntro::Instruction,
+     OwlSword::Instruction, ClassicSaving::Instruction, ClassicDoubleTime::Instruction,
+-    FastTime::Instruction, PriceInstruction};
++    FastTime::Instruction, PriceInstruction, DialogueSpeed::Instruction,
++    ArrowCycle::Instruction, MovementAssists::Instruction};
+ 
+ inline constexpr U32 FirstSVC = ClassicSaving::FirstSVC;
+ 
+@@ -76,6 +86,7 @@ inline bool Handles(U32 svc) {
+     case Difficulty::SpawnSVC:
+     case DeathPenalties::SceneSoundSVC:
+     case SingleScreenText::SVC:
++    case DialogueSpeed::SVC:
+         return true;
+     default:
+         return (svc >= ClassicSaving::FirstSVC && svc < ClassicSaving::FirstSVC + ClassicSaving::Sites.size()) ||
+@@ -86,6 +97,8 @@ inline bool Handles(U32 svc) {
+                (svc >= DeathPenalties::FirstSVC && svc <= DeathPenalties::FirstSVC + 1) ||
+                (svc >= ClassicDoubleTime::FirstSVC && svc < ClassicDoubleTime::FirstSVC + ClassicDoubleTime::Sites.size()) ||
+                (svc >= FastTime::FirstSVC && svc < FastTime::FirstSVC + FastTime::Hooks.size()) ||
++               (svc >= ArrowCycle::FirstSVC && svc < ArrowCycle::FirstSVC + 2) ||
++               (svc >= MovementAssists::FirstSVC && svc < MovementAssists::FirstSVC + 2) ||
+                (svc >= Prices::FirstSVC && svc < Prices::FirstSVC + Prices::Sites.size());
+     }
+ }
+@@ -106,6 +119,9 @@ template<class Memory> U32 Rewrite(Memory& memory, U32 pc, U32 word) {
+         case 8: return ClassicDoubleTime::CodeMatches(memory) && SingleScreenText::CodeMatches(memory) ? hook : word;
+         case 9: return FastTime::CodeMatches(memory) ? hook : word;
+         case 10: return Prices::CodeMatches(memory) ? hook : word;
++        case 11: return DialogueSpeed::CodeMatches(memory) ? hook : word;
++        case 12: return ArrowCycle::CodeMatches(memory) ? hook : word;
++        case 13: return MovementAssists::CodeMatches(memory) ? hook : word;
+         }
+     }
+     if (const U32 hook = SingleScreenText::Instruction(pc, word); hook != word && SingleScreenText::CodeMatches(memory))
+@@ -117,6 +133,8 @@ struct Hook {
+     ClassicDoubleTime::Hook doubleTime;
+     DeathPenalties::RespawnSound respawnSound;
+     ClassicSaving::Hook classicSave;
++    ArrowCycle::Hook arrowCycle;
++    MovementAssists::RollDashState rollDash;
+ 
+     template<class Memory, class State> bool Run(Memory& memory, State& state, U32 pc, U32 word,
+                                                 U32 svc, U32& nextPC) {
+@@ -195,6 +213,10 @@ struct Hook {
+                 Prices::Message(memory, r[0], r[1], Prices::multiplier);
+             r[3] = memory.memory.Read32(r[0] + 4);
+             break;
++        case DialogueSpeed::SVC:
++            if (!match(DialogueSpeed::Instruction)) return false;
++            DialogueSpeed::Apply(state.vfp_regs, DialogueSpeed::mode.load());
++            break;
+         default:
+             if (svc >= ClassicSaving::FirstSVC && svc < ClassicSaving::FirstSVC + ClassicSaving::Sites.size()) {
+                 if (!match(ClassicSaving::Instruction)) return false;
+@@ -218,7 +240,13 @@ struct Hook {
+                 doubleTime.Handle(memory, r, svc - ClassicDoubleTime::FirstSVC);
+             } else if (svc >= FastTime::FirstSVC && svc < FastTime::FirstSVC + FastTime::Hooks.size()) {
+                 if (!match(FastTime::Instruction)) return false;
+-                FastTime::Update(memory, r, svc, FastTime::enabled);
++                FastTime::Update(memory, r, svc, FastTime::enabled, FastTime::stop_in_dungeons);
++            } else if (svc >= ArrowCycle::FirstSVC && svc < ArrowCycle::FirstSVC + 2) {
++                if (!match(ArrowCycle::Instruction)) return false;
++                arrowCycle.Handle(r, svc);
++            } else if (svc >= MovementAssists::FirstSVC && svc < MovementAssists::FirstSVC + 2) {
++                if (!match(MovementAssists::Instruction)) return false;
++                rollDash.Handle(memory, r, svc);
+             } else if (svc >= Prices::FirstSVC && svc < Prices::FirstSVC + Prices::Sites.size()) {
+                 if (!match(PriceInstruction)) return false;
+                 Prices::Execute(memory, r, svc - Prices::FirstSVC, Prices::multiplier);
+diff --git a/src/core/arm/fastinterp/remasked_startup.h b/src/core/arm/fastinterp/remasked_startup.h
+index 21e115c..7bca5ba 100644
+--- a/src/core/arm/fastinterp/remasked_startup.h
++++ b/src/core/arm/fastinterp/remasked_startup.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <chrono>
+ #include "citra_libretro/remasked_touch_bridge.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+@@ -172,9 +173,14 @@ public:
+         // Check the original instruction again before replaying its operation.
+         if (svc >= MovementSpeed::FirstSVC && svc < MovementSpeed::FirstSVC + MovementSpeed::PCs.size() &&
+             MovementSpeed::Instruction(pc, *original) == hook && MatchesTitle()) {
+-            MovementSpeed::Apply(guest, regs, floats, svc - MovementSpeed::FirstSVC,
++            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count();
++            const unsigned idx = svc - MovementSpeed::FirstSVC;
++            const float swim_assist = idx < 3 ? MovementAssists::burst_input.SwimFactor(regs[0], now_us) : 1.f;
++            const float climb_assist = idx == 3 ? MovementAssists::burst_input.ClimbFactor(regs[4], now_us) : 1.f;
++            MovementSpeed::Apply(guest, regs, floats, idx,
+                                  MovementSpeed::walk.load(), MovementSpeed::climb.load(),
+-                                 MovementSpeed::swim.load());
++                                 MovementSpeed::swim.load(), swim_assist, climb_assist);
+             return true;
+         }
+         if (svc >= CameraDistance::FirstSVC && svc < CameraDistance::FirstSVC + CameraDistance::Loads.size() &&
+diff --git a/src/core/hle/service/hid/hid.cpp b/src/core/hle/service/hid/hid.cpp
+index e6ddf0b..625ab71 100644
+--- a/src/core/hle/service/hid/hid.cpp
++++ b/src/core/hle/service/hid/hid.cpp
+@@ -3,6 +3,7 @@
+ // Refer to the LICENSE.txt file included.
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <cmath>
+ #include <numeric>
+ #include <boost/serialization/array.hpp>
+@@ -24,7 +25,10 @@
+ #include "core/hle/service/ir/ir_user.h"
+ #include "core/hle/service/service.h"
+ #include "core/movie.h"
++#include "core/memory.h"
+ #include "mm3d/ocarina_input.h"
++#include "mm3d/arrow_cycle.h"
++#include "mm3d/movement_assists.h"
+ 
+ SERVICE_CONSTRUCT_IMPL(Service::HID::Module)
+ SERIALIZE_EXPORT_IMPL(Service::HID::Module)
+@@ -165,6 +169,16 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
+ 
+         u32 remasked_pad = state.hex;
+         MM3D::OcarinaInput::Filter(remasked_pad);
++        {
++            struct GuestMem {
++                Memory::MemorySystem& mem;
++                std::optional<u32> Read(u32 at) const { return mem.Read32OrNullopt(at); }
++            } guest{system.Memory()};
++            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count();
++            MM3D::ArrowCycle::input.Filter(guest, remasked_pad, true);
++            MM3D::MovementAssists::burst_input.Filter(guest, remasked_pad, true, now_us);
++        }
+         state.hex = remasked_pad;
+         mem->pad.current_state.hex = state.hex;
+         mem->pad.index = next_pad_index;
+@@ -263,6 +277,16 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
+ 
+         u32 remasked_pad = state.hex;
+         MM3D::OcarinaInput::Filter(remasked_pad);
++        {
++            struct GuestMem {
++                Memory::MemorySystem& mem;
++                std::optional<u32> Read(u32 at) const { return mem.Read32OrNullopt(at); }
++            } guest{system.Memory()};
++            const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count();
++            MM3D::ArrowCycle::input.Filter(guest, remasked_pad, true);
++            MM3D::MovementAssists::burst_input.Filter(guest, remasked_pad, true, now_us);
++        }
+         state.hex = remasked_pad;
+         mem->pad.current_state.hex = state.hex;
+         mem->pad.index = next_pad_index;

@@ -1615,6 +1615,20 @@ class SettingsDialog final : public QDialog {
                  QStringLiteral("disable_low_health_beep"));
             Bool(QStringLiteral("Disable Tatl reminders"),
                  QStringLiteral("disable_tatl_reminders"));
+            Heading(box, QStringLiteral("Dialogue and combat"));
+            Choice(QStringLiteral("Dialogue speed"),
+                   {QStringLiteral("Normal"), QStringLiteral("2×"), QStringLiteral("Instant")},
+                   std::clamp(Presentation().value(QStringLiteral("dialogue_speed")).toInt(0), 0, 2),
+                   [this](int idx) { Set(QStringLiteral("dialogue_speed"), idx); });
+            Bool(QStringLiteral("Freeze time in temples & boss rooms"),
+                 QStringLiteral("stop_time_in_dungeons"));
+            Bool(QStringLiteral("Cycle arrows with L/R while aiming"),
+                 QStringLiteral("cycle_arrows"));
+            Heading(box, QStringLiteral("Movement assists"));
+            Bool(QStringLiteral("Roll dash"), QStringLiteral("roll_dash"));
+            Bool(QStringLiteral("Swim burst"), QStringLiteral("swim_burst"));
+            Bool(QStringLiteral("Climb hop"), QStringLiteral("climb_hop"));
+            Note(box, QStringLiteral("Roll dash: hold A after rolling to sprint. Swim burst and climb hop: tap B while surface swimming or climbing."));
         } else if (page == QStringLiteral("Cheats"))
             Note(box,
                  QStringLiteral(

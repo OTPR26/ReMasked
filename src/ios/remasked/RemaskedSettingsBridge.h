@@ -9,7 +9,9 @@ inline constexpr unsigned RemaskedGetSettings = RETRO_ENVIRONMENT_PRIVATE | 2;
 
 struct RemaskedGameplayOptions {
     bool disableBomberApproach = false, swordActivateOwls = false, classicDoubleTime = false;
-    bool fastTime = false, weakerEnhancedDefense = false;
+    bool fastTime = false, stopTimeInDungeons = false, weakerEnhancedDefense = false;
+    bool cycleArrows = false, rollDash = false, swimBurst = false, climbHop = false;
+    int dialogueSpeed = 0;
     bool disableHeartDrops = false, disableRupeeDrops = false, disableFairyDrops = false;
     bool disableMagicDrops = false, disableAmmoPickups = false;
     bool loseRupeesOnDeath = false, endWorldOnDeath = false, advanceTimeOnDeath = false;

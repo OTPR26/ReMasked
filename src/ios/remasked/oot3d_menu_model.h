@@ -59,6 +59,8 @@ struct Row {
     bool Enabled = true;
     bool IsModified = false;
     std::optional<int> DefaultValue;
+    // One-time decisions have no current selection. Focus alone must never apply them.
+    std::string ChoicePrompt;
 
     [[nodiscard]] bool Focusable() const noexcept { return Kind != RowKind::Heading && Kind != RowKind::Info; }
     [[nodiscard]] std::string ValueText() const;

@@ -123,6 +123,12 @@ static void LoadGamePreferences() {
     gameplay.swordActivateOwls = Preference("SwordActivateOwls", 0);
     gameplay.classicDoubleTime = !EuropeanPreview && Preference("ClassicDoubleTime", 0);
     gameplay.fastTime = Preference("FastTime", 0);
+    gameplay.stopTimeInDungeons = Preference("StopTimeInDungeons", 0);
+    gameplay.dialogueSpeed = std::clamp(Preference("DialogueSpeed", 0), 0, 2);
+    gameplay.cycleArrows = Preference("CycleArrows", 0);
+    gameplay.rollDash = Preference("RollDash", 0);
+    gameplay.swimBurst = Preference("SwimBurst", 0);
+    gameplay.climbHop = Preference("ClimbHop", 0);
     gameplay.damageMultiplier = Preference("DamageMultiplier", 1);
     gameplay.weakerEnhancedDefense = Preference("WeakerEnhancedDefense", 0);
     gameplay.disableHeartDrops = Preference("HeartDropsOff", 0);
@@ -2498,6 +2504,28 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     }));
     qualityTab.Rows.push_back(PreferenceToggle("LowHealthBeepOff", "Disable low-heart beeping", false, settingsChanged));
     qualityTab.Rows.push_back(PreferenceToggle("TatlRemindersOff", "Disable Tatl reminders", false, settingsChanged));
+    qualityTab.Rows.push_back(heading("Dialogue and combat"));
+    auto dialogueSpeed = PreferenceRow("DialogueSpeed", "Dialogue speed", 0, 0, 2, settingsChanged);
+    dialogueSpeed.Kind = Menu::RowKind::Choice;
+    dialogueSpeed.Choices = {"Normal", "2×", "Instant"};
+    dialogueSpeed.Help = "Controls how quickly dialogue text reveals. Normal is stock speed; 2× doubles reveal speed; Instant shows each page immediately.";
+    qualityTab.Rows.push_back(std::move(dialogueSpeed));
+    auto freezeTemples = PreferenceToggle("StopTimeInDungeons", "Freeze time in temples & boss rooms", false, settingsChanged);
+    freezeTemples.Help = "Pauses the 3-day clock inside the four main temples and their boss rooms.";
+    qualityTab.Rows.push_back(std::move(freezeTemples));
+    auto cycleArrows = PreferenceToggle("CycleArrows", "Cycle arrows with L/R while aiming", false, settingsChanged);
+    cycleArrows.Help = "Press L or R while aiming the bow to cycle between Normal, Fire, Ice, and Light Arrows.";
+    qualityTab.Rows.push_back(std::move(cycleArrows));
+    qualityTab.Rows.push_back(heading("Movement assists"));
+    auto rollDash = PreferenceToggle("RollDash", "Roll dash", false, settingsChanged);
+    rollDash.Help = "Hold A through a human roll to keep sprinting at Bunny Hood speed while running.";
+    qualityTab.Rows.push_back(std::move(rollDash));
+    auto swimBurst = PreferenceToggle("SwimBurst", "Swim burst", false, settingsChanged);
+    swimBurst.Help = "Tap B while surface swimming for a short speed burst.";
+    qualityTab.Rows.push_back(std::move(swimBurst));
+    auto climbHop = PreferenceToggle("ClimbHop", "Climb hop", false, settingsChanged);
+    climbHop.Help = "Tap B while climbing ladders or vines for a quick climb burst.";
+    qualityTab.Rows.push_back(std::move(climbHop));
     Menu::Tab restoration{"Restoration Fixes", {}};
     restoration.Rows.push_back(PreferenceToggle("BomberApproachOff", "Bombers don't approach automatically", false, settingsChanged));
     restoration.Rows.push_back(PreferenceToggle("SwordActivateOwls", "Activate owl statues with a sword", false, settingsChanged));
@@ -2590,16 +2618,24 @@ static constexpr std::array<const char*, 13> TouchControlNames{
     checkCloud.Available = [] { return ReMaskedTVCloudEnabled() && !ReMaskedTVCloudBusy(); };
     checkCloud.UnavailableReason = "Enable iCloud save sync or wait for the current check.";
     dataTab.Rows.push_back(std::move(checkCloud));
-    for (const bool useCloud : {false, true}) {
-        auto resolve = action(useCloud ? "Use iCloud saves" : "Use Apple TV saves",
-            "Resolve different progress after the game has closed.", [self,useCloud] {
-                ReMaskedTVCloudResolve(useCloud);
-                [self updateTVCloud];
-            });
-        resolve.Available = [self] { return !self.live && ReMaskedTVCloudConflict(); };
-        resolve.UnavailableReason = "Available at startup when the saves differ.";
-        dataTab.Rows.push_back(std::move(resolve));
-    }
+    Menu::Row resolve;
+    resolve.Key = "Save conflict";
+    resolve.Kind = Menu::RowKind::Choice;
+    resolve.Help = "Choose which set of saves to keep when progress differs. This applies to all slots for this conflict only.";
+    resolve.Choices = {"Use iCloud saves", "Use Apple TV saves"};
+    resolve.ChoicePrompt = "Choose saves";
+    resolve.Available = [self] { return !self.live && ReMaskedTVCloudConflict(); };
+    resolve.UnavailableReason = "Available at startup when the saves differ.";
+    resolve.Write = [self](int index) {
+        if (self.live || !ReMaskedTVCloudConflict() || (index != 0 && index != 1))
+            return Menu::WriteResult{"No save conflict is available to resolve.", true};
+        ReMaskedTVCloudResolve(index == 0);
+        [self updateTVCloud];
+        char message[512]{};
+        ReMaskedTVCloudStatus(message, sizeof(message));
+        return Menu::WriteResult{message, ReMaskedTVCloudConflict()};
+    };
+    dataTab.Rows.push_back(std::move(resolve));
 #else
     dataTab.Rows.push_back(info("Save storage", "On this Apple TV. iCloud requires a build signed with your own cloud container."));
 #endif
