@@ -841,7 +841,7 @@ class DekuiSettingsActivity : AppCompatActivity() {
                     update("dialogue_speed" to it); render()
                 }
                 bool("Freeze time in temples & boss rooms", "stop_time_in_dungeons")
-                bool("Cycle arrows with L/R while aiming", "cycle_arrows")
+                bool("Cycle arrows with ZL/ZR while aiming", "cycle_arrows")
                 section("Movement assists")
                 bool("Roll dash", "roll_dash")
                 bool("Swim burst", "swim_burst")
