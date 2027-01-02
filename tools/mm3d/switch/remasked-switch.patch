@@ -1,0 +1,1003 @@
+diff --git a/CMake/oot3d/switch_product.cmake b/CMake/oot3d/switch_product.cmake
+index 1f036c1..080573f 100644
+--- a/CMake/oot3d/switch_product.cmake
++++ b/CMake/oot3d/switch_product.cmake
+@@ -21,19 +21,15 @@ if(TRIAEVUM_SWITCH_PRODUCT STREQUAL "oot3d")
+     set(TRIAEVUM_SWITCH_NACP_VERSION "0.1.0")
+     set(TRIAEVUM_SWITCH_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/switch/icon.jpg")
+ elseif(TRIAEVUM_SWITCH_PRODUCT STREQUAL "mm3d")
+-    set(TRIAEVUM_SWITCH_SD_DIR "/switch/mm3dre")
+-    set(TRIAEVUM_SWITCH_NACP_NAME
+-        "The Legend of Zelda: Majora's Mask 3D Recompiled")
++    set(TRIAEVUM_SWITCH_SD_DIR "/switch/Majora-ReMasked")
++    set(TRIAEVUM_SWITCH_NACP_NAME "Majora ReMasked")
+     set(TRIAEVUM_SWITCH_NACP_AUTHOR "Gustavo Henrique Rocha & TriAevum contributors")
+     set(TRIAEVUM_SWITCH_NACP_VERSION "${PROJECT_VERSION}")
+     set(TRIAEVUM_SWITCH_ICON
+         "${CMAKE_CURRENT_SOURCE_DIR}/res/switch/mm3d/icon.jpg")
+     add_compile_definitions(
+         TRIAEVUM_SWITCH_SD_DIR="${TRIAEVUM_SWITCH_SD_DIR}"
+-        TRIAEVUM_SWITCH_PRODUCT_MM3D=1
+-        # RomFS PT-BR: o português fica no arquivo do espanhol europeu
+-        # (eus.gmsg); os rótulos do dekui (tela única) seguem ele.
+-        TRIAEVUM_MM3D_SPANISH_ARCHIVE_PTBR=1)
++        TRIAEVUM_SWITCH_PRODUCT_MM3D=1)
+ else()
+     message(FATAL_ERROR
+         "TRIAEVUM_SWITCH_PRODUCT=${TRIAEVUM_SWITCH_PRODUCT}: use oot3d ou mm3d")
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ef79cac..4d29bbd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -8,7 +8,7 @@ set(CMAKE_C_STANDARD 23 CACHE STRING "The C standard to use")
+ 
+ set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
+ 
+-project(Oot3dRecomp VERSION 0.2.0 LANGUAGES C CXX)
++project(Oot3dRecomp VERSION 0.5.2 LANGUAGES C CXX)
+ if(MSVC)
+     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+ endif()
+diff --git a/runtime/three_ds_recomp/include/fast/backends/gfx_deko3d.h b/runtime/three_ds_recomp/include/fast/backends/gfx_deko3d.h
+index d1a7314..07ee85a 100644
+--- a/runtime/three_ds_recomp/include/fast/backends/gfx_deko3d.h
++++ b/runtime/three_ds_recomp/include/fast/backends/gfx_deko3d.h
+@@ -107,4 +107,8 @@ Deko3dSwapTimes Deko3dLastSwapTimes();
+ // logs/deko3d.txt; nothing is drawn yet.
+ void Deko3dConfigureGrass(std::string_view graphicsJson);
+ bool Deko3dTakeGpuFrame(Deko3dGpuFrame& frame);
++// Quiesce/resume the deko3d present thread and GPU queues around blocking
++// Horizon OS library applets (such as swkbd). No-ops off Switch.
++void Deko3dPauseForSystemApplet();
++void Deko3dResumeFromSystemApplet();
+ } // namespace Fast
+diff --git a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d.cpp b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d.cpp
+index 7bb64a6..01ba4b1 100644
+--- a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d.cpp
++++ b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d.cpp
+@@ -22,6 +22,34 @@ GfxRenderingAPI* CreateDeko3dRenderingApi() {
+     return new GfxRenderingAPIDeko3d();
+ }
+ 
++namespace {
++GfxRenderingAPIDeko3d* sActiveDeko3dBackend = nullptr;
++}
++
++void Deko3dPauseForSystemApplet() {
++    if (sActiveDeko3dBackend != nullptr) {
++        sActiveDeko3dBackend->PauseForSystemApplet();
++    }
++}
++
++void Deko3dResumeFromSystemApplet() {
++    if (sActiveDeko3dBackend != nullptr) {
++        sActiveDeko3dBackend->ResumeFromSystemApplet();
++    }
++}
++
++void GfxRenderingAPIDeko3d::PauseForSystemApplet() {
++    if (mDeviceReady) {
++        mDevice.PauseForSystemApplet();
++    }
++}
++
++void GfxRenderingAPIDeko3d::ResumeFromSystemApplet() {
++    if (mDeviceReady) {
++        mDevice.ResumeFromSystemApplet();
++    }
++}
++
+ GfxRenderingAPIDeko3d::GfxRenderingAPIDeko3d() = default;
+ 
+ GfxRenderingAPIDeko3d::~GfxRenderingAPIDeko3d() {
+@@ -62,6 +90,7 @@ void GfxRenderingAPIDeko3d::Init() {
+         throw std::runtime_error("deko3d: descriptor/fallback memory");
+     }
+     mDeviceReady = true;
++    sActiveDeko3dBackend = this;
+     InitPica();
+     InitUi();
+     if (mFramebuffers.empty()) {
+@@ -70,6 +99,9 @@ void GfxRenderingAPIDeko3d::Init() {
+ }
+ 
+ void GfxRenderingAPIDeko3d::Shutdown() {
++    if (sActiveDeko3dBackend == this) {
++        sActiveDeko3dBackend = nullptr;
++    }
+     if (mDeviceReady) {
+         LogPicaProgramCounters("shutdown");
+         mDevice.WaitIdle();
+@@ -543,6 +575,10 @@ bool Deko3dTakeGpuFrame(Deko3dGpuFrame&) {
+ Deko3dSwapTimes Deko3dLastSwapTimes() {
+     return {};
+ }
++void Deko3dPauseForSystemApplet() {
++}
++void Deko3dResumeFromSystemApplet() {
++}
+ } // namespace Fast
+ 
+ #endif
+diff --git a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_api.h b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_api.h
+index de4967e..6115d40 100644
+--- a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_api.h
++++ b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_api.h
+@@ -124,6 +124,8 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
+     void DrawTriangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) override;
+     void Init() override;
+     void Shutdown() override;
++    void PauseForSystemApplet();
++    void ResumeFromSystemApplet();
+     void OnResize() override;
+     void StartFrame() override;
+     void EndFrame() override;
+diff --git a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp
+index 8d21f7b..d2520b9 100644
+--- a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp
++++ b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp
+@@ -854,6 +854,21 @@ void Device::WaitIdle() {
+     }
+ }
+ 
++void Device::PauseForSystemApplet() {
++    WaitPresent();
++    StopPresentThread();
++    WaitIdle();
++    if (mPresentQueue != nullptr) {
++        dkQueueWaitIdle(mPresentQueue);
++    }
++}
++
++void Device::ResumeFromSystemApplet() {
++    if (mPresentThreaded && !mPresentThread.joinable()) {
++        StartPresentThread();
++    }
++}
++
+ StreamSpan Device::Stream(uint32_t size, uint32_t alignment) {
+     BeginFrame();
+     FrameSlot& slot = mSlots[mSlot];
+diff --git a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.h b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.h
+index 0e3c43c..b861945 100644
+--- a/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.h
++++ b/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.h
+@@ -137,6 +137,8 @@ class Device {
+     void EndFrame(AcquireHook hook);
+     // Waits for every submitted command (shutdown, resets).
+     void WaitIdle();
++    void PauseForSystemApplet();
++    void ResumeFromSystemApplet();
+ 
+     // Per-frame CPU-visible memory (valid until this slot comes round again).
+     StreamSpan Stream(uint32_t size, uint32_t alignment);
+diff --git a/tests/switch/test_bug_guards.py b/tests/switch/test_bug_guards.py
+index 305b342..004e439 100755
+--- a/tests/switch/test_bug_guards.py
++++ b/tests/switch/test_bug_guards.py
+@@ -1043,6 +1043,17 @@ GUARDS = [
+           r'ResolveStoppedThreadRunKind\(\s*result\.Kind, AllThreadsTerminated\(\)\);.*?'
+           r'ResolveStoppedThreadRunKind\(\s*result\.Kind, AllThreadsTerminated\(\)\);',
+           test="oot3d_native_a32_process_tests (TestThreadExitWhileOthersWait)"),
++    Guard("file naming must return a guest-visible error for an unusable text block",
++          "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_applet.cpp",
++          r'return fail\(kResultInvalidHandle, "no-text-block"\);.*?'
++          r'return fail\(kResultOutOfRangeKernel, "text-write-failed"\);',
++          test="oot3d_native_a32_ctr_host_tests (TestSoftwareKeyboardApplet)"),
++    Guard("Switch swkbd must quiesce deko3d present thread and never loop forever on LibAppletBadExit",
++          "tools/oot3d/native_game_runtime/oot3d_switch_keyboard.cpp",
++          r'LoadSwitchKeyboardSkip\(.*?'
++          r'ScopedAppletPause pauseGuard\(hooks\);.*?'
++          r'DecideSwitchKeyboardOutcome\(\s*asked\.Buttons, asked\.ValidInput, status, text, blankAttempts\)',
++          test="oot3d_switch_keyboard_tests"),
+     # 23/11: o teclado do sistema e o seletor de Mii têm dois ids cada
+     # (0x201/0x401 e 0x202/0x402, como no Azahar); o MM3D usa 0x401 para nomear
+     # o arquivo novo, o OoT3D o 0x401 também.
+@@ -1255,12 +1266,12 @@ GUARDS = [
+           r'.*?ri::Identify\(source, kTitle\)',
+           "oot3d_rom_import_tests (TestMm3dTitle)",
+           forbid=r'ri::(?:Identify\(source\)|ImportIsCurrent\(source, game\)|SupportedRevisionsText\(\))'),
+-    Guard("importação do MM3D: só o EUR Rev 1 (o code.bin do port) com icon/banner; o USA v1.1 é recusado com mensagem própria",
++    Guard("importação do MM3D: USA Rev 1 e EUR Rev 1 (mesmo code.bin) com icon/banner",
+           "tools/oot3d/native_game_runtime/oot3d_rom_import.cpp",
+           r'constexpr FileIdentity kMm3dEurCode\{\s+5967872, "6eec27b1827eab2c87744ac38066d569ffe6fe75790b1eb3300bd91f5099038d"\};'
+-          r'.*?Adaptation::None, CtrTitleKind::Mm3d,\s+kMm3dEurExeFs\},'
+-          r'.*?if \(programId == kMm3dUsaTitleId\)\s+throw ImportError',
+-          "oot3d_rom_import_tests (TestMm3dTitle); importação da ROM real no host igual ao game/ do PC (27/11)"),
++          r'.*?mm3d-usa-rev1-6eec27b1.*?Adaptation::None, CtrTitleKind::Mm3d,\s+kMm3dUsaExeFs\},'
++          r'.*?mm3d-eur-rev1-6eec27b1.*?Adaptation::None, CtrTitleKind::Mm3d,\s+kMm3dEurExeFs\},',
++          "oot3d_rom_import_tests (TestMm3dTitle)"),
+     Guard("perfil de título: manifesto sem program id ou com o do OoT3D continua no perfil do OoT3D (antes do MM3D)",
+           "tools/oot3d/native_game_runtime/ctr_title_profile.h",
+           r'SelectCtrTitleProfile\(std::optional<uint64_t> titleId\) \{\s+'
+diff --git a/tools/oot3d/native_game_runtime/ctr_title_profile.h b/tools/oot3d/native_game_runtime/ctr_title_profile.h
+index 03cea03..4dc36f7 100644
+--- a/tools/oot3d/native_game_runtime/ctr_title_profile.h
++++ b/tools/oot3d/native_game_runtime/ctr_title_profile.h
+@@ -138,12 +138,14 @@ constexpr bool IsOot3dTitleId(uint64_t titleId) noexcept {
+     }
+ }
+ 
+-// Majora's Mask 3D EUR. A ROM do port é a EUR Rev 1 (CTR-P-AJRP); a Rev 0
+-// tem o mesmo program id, por isso os PCs do perfil vêm com palavras de guarda.
++// Majora's Mask 3D EUR Rev 1 (CTR-P-AJRP) and USA Rev 1 (CTR-P-AJRE): both
++// share the exact same code.bin (6eec27b1...). Rev 0 shares the program id, so
++// the profile PCs still carry instruction guard words.
+ inline constexpr uint64_t kMm3dEurTitleId = 0x0004000000125600ULL;
++inline constexpr uint64_t kMm3dUsaTitleId = 0x0004000000125500ULL;
+ 
+ constexpr bool IsMm3dTitleId(uint64_t titleId) noexcept {
+-    return titleId == kMm3dEurTitleId;
++    return titleId == kMm3dEurTitleId || titleId == kMm3dUsaTitleId;
+ }
+ 
+ // PCs do code.bin do MM3D EUR Rev 1 (upstream coccofresco/TriAevum,
+diff --git a/tools/oot3d/native_game_runtime/oot3d_menu_rows.cpp b/tools/oot3d/native_game_runtime/oot3d_menu_rows.cpp
+index cb70f77..590ca02 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_menu_rows.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_menu_rows.cpp
+@@ -1,4 +1,5 @@
+ #include "oot3d_menu_rows.h"
++#include "oot3d_switch_keyboard_policy.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -149,6 +150,26 @@ void AppendVideoMenuSections(const std::shared_ptr<VideoMenuState>& state, std::
+     sections.push_back(std::move(image));
+ }
+ 
++void AppendSwitchFileNamingMenuSection(const std::filesystem::path& configDir, std::vector<Menu::Section>& sections) {
++    if (configDir.empty()) return;
++    auto skipRow = Choice(
++        "File naming",
++        "Choose whether creating a new save opens the Switch system keyboard or immediately uses \"Link\". "
++        "Takes effect immediately.",
++        {"Switch keyboard", "Use Link (skip keyboard)"},
++        [configDir] { return LoadSwitchKeyboardSkip(configDir) ? 1 : 0; },
++        [configDir](int value) {
++            const bool skip = value == 1;
++            const std::string failed = SaveSwitchKeyboardSkip(configDir, skip);
++            if (!failed.empty()) return WriteResult{"Could not save config/" + failed + ".", true};
++            return WriteResult{skip ? "Saved. New files will use \"Link\" without opening the keyboard."
++                                    : "Saved. New files will open the Switch system keyboard.",
++                               false};
++        });
++    skipRow.Modified = [configDir] { return LoadSwitchKeyboardSkip(configDir); };
++    sections.push_back({Menu::TabId::Game, "Save & keyboard", {std::move(skipRow)}});
++}
++
+ // ---- Idioma -------------------------------------------------------------------
+ 
+ void AppendLanguageMenuSections(const std::shared_ptr<GameLanguageSettings>& language,
+diff --git a/tools/oot3d/native_game_runtime/oot3d_menu_rows.h b/tools/oot3d/native_game_runtime/oot3d_menu_rows.h
+index 0c99366..ab89193 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_menu_rows.h
++++ b/tools/oot3d/native_game_runtime/oot3d_menu_rows.h
+@@ -45,6 +45,9 @@ struct VideoMenuState {
+ };
+ 
+ void AppendVideoMenuSections(const std::shared_ptr<VideoMenuState>& state, std::vector<Menu::Section>& sections);
++// Nintendo Switch file-naming keyboard option (config/skip_switch_keyboard),
++// applied immediately without restarting the game.
++void AppendSwitchFileNamingMenuSection(const std::filesystem::path& configDir, std::vector<Menu::Section>& sections);
+ void AppendLanguageMenuSections(const std::shared_ptr<GameLanguageSettings>& language,
+                                 std::vector<Menu::Section>& sections);
+ // Mira, analógicos e sensores de movimento (o que do painel Controls serve
+diff --git a/tools/oot3d/native_game_runtime/oot3d_menu_rows_tests.cpp b/tools/oot3d/native_game_runtime/oot3d_menu_rows_tests.cpp
+index d0867d7..38af9e8 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_menu_rows_tests.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_menu_rows_tests.cpp
+@@ -65,6 +65,22 @@ void TestVideo() {
+     Expect(Find(document, "Resolução no portátil")->Choices.size() == 5, "portátil até 3x (720p)");
+ }
+ 
++void TestFileNaming() {
++    const auto config = FreshDirectory("file_naming");
++    std::vector<Section> sections;
++    AppendSwitchFileNamingMenuSection(config, sections);
++    Document document = AssembleDocument(sections);
++    Expect(document.Tabs.size() == 1 && document.Tabs[0].Title == "Jogo", "file naming goes in Game tab");
++    Row* row = Find(document, "File naming");
++    Expect(row->Read() == 0 && !row->Modified(), "default uses Switch keyboard");
++    auto res = row->Write(1);
++    Expect(!res.Error && row->Read() == 1 && row->Modified(), "enabling skip_switch_keyboard updates live");
++    Expect(std::filesystem::exists(config / "skip_switch_keyboard"), "config/skip_switch_keyboard written");
++    res = row->Write(0);
++    Expect(!res.Error && row->Read() == 0 && !row->Modified(), "disabling skip_switch_keyboard updates live");
++    Expect(!std::filesystem::exists(config / "skip_switch_keyboard"), "config/skip_switch_keyboard removed");
++}
++
+ void TestLanguage() {
+     const auto directory = FreshDirectory("language");
+     auto language = std::make_shared<GameLanguageSettings>(
+@@ -117,6 +133,7 @@ void TestControls() {
+ int main() {
+     try {
+         TestVideo();
++        TestFileNaming();
+         TestLanguage();
+         TestControls();
+     } catch (const std::exception& error) {
+diff --git a/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_applet.cpp b/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_applet.cpp
+index da1c038..293d30d 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_applet.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_applet.cpp
+@@ -12,6 +12,10 @@
+ // confirmar (o MM3D nomeia o arquivo novo assim).
+ #include "oot3d_native_a32_ctr_host_internal.h"
+ 
++#ifdef __SWITCH__
++#include "fast/switch_sd_root.h"
++#endif
++
+ #include <algorithm>
+ #include <array>
+ #include <cstdio>
+@@ -23,6 +27,20 @@ namespace Oot3dNativeGame {
+ 
+ namespace {
+ 
++// Keep only the most recent attempt. Never record the entered name.
++void TraceKeyboard(const char* stage, bool newAttempt = false) {
++#ifdef __SWITCH__
++    if (auto* file = std::fopen(TRIAEVUM_SWITCH_SD_ROOT "/file-naming.log",
++                                newAttempt ? "w" : "a")) {
++        std::fprintf(file, "%s\n", stage);
++        std::fclose(file);
++    }
++#else
++    (void)stage;
++    (void)newAttempt;
++#endif
++}
++
+ // AppletId do Azahar (service/apt/applet_manager.h): Ed1/Ed2 é o seletor de
+ // Mii, SoftwareKeyboard1/2 o teclado.
+ constexpr uint32_t kAptSoftwareKeyboard1 = 0x201U;
+@@ -370,12 +388,19 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAptAppletRequ
+             // SoftwareKeyboard::Start + Update + Finalize com o frontend que
+             // confirma na hora: o texto do host (com terminador) no bloco de
+             // texto e o config de volta com o botão de confirmar.
++            TraceKeyboard("start", true);
++            const auto fail = [&](uint32_t code, const char* reason) {
++                TraceKeyboard(reason);
++                slot = {};
++                return result(code, ":StartLibraryApplet" + id + ":SoftwareKeyboard:" + reason);
++            };
+             const HandleRecord* block = handle != 0U ? LookupHandle(handle) : nullptr;
+             std::vector<uint8_t> config(size);
+-            if (block == nullptr || !block->Object->MappedAddress.has_value() ||
+-                !memory.ReadBytes(bufferAddress, config)) {
+-                event.Name += ":StartLibraryApplet" + id + ":SoftwareKeyboard:no-text-block";
+-                return std::nullopt;
++            if (block == nullptr || !block->Object->MappedAddress.has_value()) {
++                return fail(kResultInvalidHandle, "no-text-block");
++            }
++            if (!memory.ReadBytes(bufferAddress, config)) {
++                return fail(kResultOutOfRangeKernel, "unreadable-config");
+             }
+             // num_buttons_m1: 0..2 -> 1..3 botões, 3 (None) -> nenhum.
+             uint32_t buttons = 0;
+@@ -385,7 +410,11 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAptAppletRequ
+                 ReadSoftwareKeyboardRequest(config, buttons, memory,
+                                             *block->Object->MappedAddress, block->Object->FileSize);
+             std::optional<SoftwareKeyboardAnswer> answer;
+-            if (mSoftwareKeyboardFrontend) answer = mSoftwareKeyboardFrontend(asked);
++            if (mSoftwareKeyboardFrontend) {
++                TraceKeyboard("keyboard-open");
++                answer = mSoftwareKeyboardFrontend(asked);
++                TraceKeyboard("keyboard-returned");
++            }
+             // Sem teclado, ou cancelar sem botão para isso: o texto do host.
+             if (!answer || (!answer->Confirmed && asked.Buttons < 2U)) {
+                 answer = SoftwareKeyboardAnswer{true, mSoftwareKeyboardText};
+@@ -403,8 +432,7 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAptAppletRequ
+             encoded.push_back(0U);
+             if (encoded.size() > block->Object->FileSize ||
+                 !memory.WriteBytes(*block->Object->MappedAddress, encoded)) {
+-                event.Name += ":StartLibraryApplet" + id + ":SoftwareKeyboard:text-write-failed";
+-                return std::nullopt;
++                return fail(kResultOutOfRangeKernel, "text-write-failed");
+             }
+             // Confirmar é o botão da direita: um botão -> D0Click (0), dois ->
+             // D1Click1 (2), três -> D2Click2 (5), nenhum -> None (-1).
+@@ -424,6 +452,7 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAptAppletRequ
+             const uint32_t parent = slot.Parent;
+             slot = {};
+             SendAptParameter({appletId, parent, kAptSignalWakeupByExit, nullptr, std::move(config)});
++            TraceKeyboard(answer->Confirmed ? "name-queued" : "cancel-queued");
+             return result(kResultSuccess,
+                           ":StartLibraryApplet" + id + ":SoftwareKeyboard:WakeupByExit");
+         }
+@@ -478,6 +507,15 @@ std::optional<NativeA32HostResult> NativeA32CtrHostServices::HandleAptAppletRequ
+             if (object != 0U) CloseHandle(object);
+             return std::nullopt;
+         }
++        if (!glance && IsSoftwareKeyboard(parameter.Sender) &&
++            parameter.Signal == kAptSignalWakeupByExit) {
++            if (size != kSoftwareKeyboardConfigSize) {
++                TraceKeyboard("reply-truncated");
++            } else {
++                const auto button = parameter.Buffer[kSoftwareKeyboardReturnCodeOffset];
++                TraceKeyboard(button == 1 || button == 3 ? "cancel-received" : "name-received");
++            }
++        }
+         // Receive consome; Glance só consome DspSleep/DspWakeup (NS do Azahar).
+         if (!glance || parameter.Signal == 0x8U || parameter.Signal == 0x9U) {
+             if (!(glance && mAptWakeupPending)) mAptParameter.reset();
+diff --git a/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_tests.cpp b/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_tests.cpp
+index 2326a8a..a6b6c5e 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_tests.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_tests.cpp
+@@ -2701,6 +2701,21 @@ void TestSoftwareKeyboardApplet() {
+     config[0x04] = 1;
+     config[0x20] = 8;
+     Require(memory.WriteBytes(0x1FF82400U, config), "cannot write the configuration");
++    const auto failedStart = [&](uint32_t handle, uint32_t address, uint32_t expectedError) {
++        Require(request(apt, {0x001E0084, 0x401, 0x400, 0, handle, (0x400U << 14U) | 2U,
++                              address}) && word(0) == 0x001E0040 && word(4) == expectedError,
++                "invalid keyboard buffer must return an IPC error and resume");
++        Require(request(apt, {0x000D0080, 0x300, 0x400}) && word(4) == 0xC8A0CFEFU,
++                "failed keyboard start queued a completion");
++        Require(request(apt, {0x00180040, 0x401}) && word(4) == 0,
++                "failed keyboard start prevented retry");
++    };
++    failedStart(0, 0x1FF82400U, 0xD8E007F7U);
++    failedStart(textBlock, 0, 0xD8E007FDU);
++    // Keep the handle alive after its backing memory disappears.
++    Require(memory.UnmapRegion(0x08000000U, 0x2000U, &error), error);
++    failedStart(textBlock, 0x1FF82400U, 0xD8E007FDU);
++    Require(memory.MapRegion({"heap", 0x08000000, 0x2000, true, false, {}}, &error), error);
+     Require(request(apt, {0x001E0084, 0x401, 0x400, 0, textBlock, (0x400U << 14U) | 2U,
+                           0x1FF82400U}) &&
+                 word(0) == 0x001E0040 && word(4) == 0,
+@@ -2709,6 +2724,8 @@ void TestSoftwareKeyboardApplet() {
+     Require(memory.ReadBytes(0x08000000U, text), "cannot read the keyboard text");
+     const std::array<uint8_t, 12> expected{'K', 0, 'a', 0, 'f', 0, 'e', 0, 'i', 0, 0, 0};
+     Require(text == expected, "the keyboard text is not the host's");
++    Require(request(apt, {0x000E0080, 0x300, 0x400}) && word(12) == 0xA,
++            "peeking at the keyboard reply must leave it available to receive");
+     Require(request(apt, {0x000D0080, 0x300, 0x400}) && word(8) == 0x401 && word(12) == 0xA &&
+                 word(16) == 0x400 && word(24) == 0,
+             "the WakeupByExit parameter was not received");
+diff --git a/tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp b/tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp
+index 21fb11f..f037965 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp
+@@ -539,8 +539,25 @@ void NativeA32WindowSession::Setup() {
+     hostServices.SetSoftwareKeyboardText(std::move(text));
+   }
+ #if defined(__SWITCH__)
+-  // O nome do arquivo novo no teclado do console, com o que o jogo pediu.
+-  hostServices.SetSoftwareKeyboardFrontend(Oot3dNativeGame::ShowSwitchSoftwareKeyboard);
++  // Nintendo Switch system keyboard bridge for 3DS new-file naming.
++  // Drain the render command stream, stop deko3d's background present thread,
++  // wait GPU queues idle, and pause audio around blocking swkbdShow() so
++  // Horizon OS focus transfer cannot deadlock on real Switch hardware.
++  hostServices.SetSoftwareKeyboardFrontend(
++      [this](const Oot3dNativeGame::SoftwareKeyboardRequest &asked) {
++        Oot3dNativeGame::SwitchKeyboardHostHooks hooks;
++        hooks.BeforeShow = [this]() {
++          renderStream.Drain();
++          Fast::Deko3dPauseForSystemApplet();
++          if (hostAudioStream != nullptr) {
++            hostAudioStream->Flush();
++          } else if (audioPlayer != nullptr && audioPlayer->IsInitialized()) {
++            audioPlayer->Flush();
++          }
++        };
++        hooks.AfterShow = []() { Fast::Deko3dResumeFromSystemApplet(); };
++        return Oot3dNativeGame::ShowSwitchSoftwareKeyboard(asked, hooks);
++      });
+ #endif
+   frameRateContract =
+       Oot3dNativeGame::ResolveNativeFrameRateContract(
+diff --git a/tools/oot3d/native_game_runtime/oot3d_rom_import.cpp b/tools/oot3d/native_game_runtime/oot3d_rom_import.cpp
+index f3f7a33..19f494d 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_rom_import.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_rom_import.cpp
+@@ -357,14 +357,25 @@ constexpr NamedIdentity kMm3dEurExeFs[] = {
+     {"icon", {14016, "f33c54a20f2863cadb857931c690b4aaf16f9faf26f42bd4727c1a8a316398dc"}},
+     {"banner", {325024, "ecdda36a0e97a0ad3400dad89916d6eb0fd985083a8656cab86c54383569e1d6"}},
+ };
++constexpr NamedIdentity kMm3dUsaExeFs[] = {
++    {"icon", {14016, "6415c19a3fc9a93b1b92f1294f00cdcd7f487aabdba7c146c57247e3d4d1f42b"}},
++    {"banner", {325024, "ecdda36a0e97a0ad3400dad89916d6eb0fd985083a8656cab86c54383569e1d6"}},
++};
+ constexpr FileIdentity kMm3dEurCode{
+     5967872, "6eec27b1827eab2c87744ac38066d569ffe6fe75790b1eb3300bd91f5099038d"};
+ constexpr FileIdentity kMm3dEurExheader{
+     2048, "d14ad800ecb69d746c1135c6fd2828cca7dc5735f4036d1501567ca00ce05b11"};
+ constexpr FileIdentity kMm3dEurRomFs{
+     664428544, "dcc0d6eacc513cea7a8d8c0568ba0874ee3942579b4a54c9782856da4170e75f"};
++constexpr FileIdentity kMm3dUsaExheader{
++    2048, "6e90d807a7df5ec16ffd7d46e8039dd0907dfa1deb23c52114312d5088217adf"};
++constexpr FileIdentity kMm3dUsaRomFs{
++    650424320, "7b64a50a303eb4b9ec0939630d5e77b8e89a92ea129ea06f73b67d20a1ec024a"};
+ 
+ constexpr Revision kMm3dRevisions[] = {
++    {"mm3d-usa-rev1-6eec27b1", "Majora's Mask 3D USA Rev 1 (En,Fr,Es)", kMm3dEurCode, kMm3dUsaExheader,
++     kMm3dUsaRomFs, kMm3dEurCode, kMm3dUsaExheader, kMm3dUsaRomFs, Adaptation::None, CtrTitleKind::Mm3d,
++     kMm3dUsaExeFs},
+     {"mm3d-eur-rev1-6eec27b1", "Majora's Mask 3D EUR Rev 1 (En,Fr,De,Es,It)", kMm3dEurCode, kMm3dEurExheader,
+      kMm3dEurRomFs, kMm3dEurCode, kMm3dEurExheader, kMm3dEurRomFs, Adaptation::None, CtrTitleKind::Mm3d,
+      kMm3dEurExeFs},
+@@ -618,23 +629,13 @@ void RequireOot3dTitle(std::uint64_t programId) {
+                       "tools/ctr/ctr_convert.py no PC");
+ }
+ 
+-// O MM3D USA v1.1 (CTR-P-AJRE) tem o mesmo code.bin, mas a RomFS é outra
+-// (layout/US_*, message/us): a tradução PT-BR (eus.gmsg), a camada da tela
+-// única e o perfil de título (IsMm3dTitleId) são do EUR. Recusado até isso
+-// ser conferido (docs/pesquisas/2026-11-27-mm3d-importacao-no-console.md).
+-inline constexpr std::uint64_t kMm3dUsaTitleId = 0x0004000000125500ULL;
+-
+ void RequireMm3dTitle(std::uint64_t programId) {
+     if (Oot3dNativeGame::IsMm3dTitleId(programId))
+         return;
+     char text[17];
+     std::snprintf(text, sizeof text, "%016llX", static_cast<unsigned long long>(programId));
+-    if (programId == kMm3dUsaTitleId)
+-        throw ImportError(std::string("este é o Majora's Mask 3D USA (program ID ") + text +
+-                          "), que ainda não é suportado: a tradução e a tela única deste port são da "
+-                          "versão europeia. Use o dump do cartucho EUR Rev 1 (CTR-P-AJRP)");
+-    throw ImportError(std::string("este dump não é o Majora's Mask 3D (program ID ") + text +
+-                      "); este app só importa o Majora's Mask 3D EUR Rev 1");
++    throw ImportError(std::string("This dump is not Majora's Mask 3D USA/EUR Rev 1 (program ID ") + text +
++                      "); Majora ReMasked imports decrypted USA Rev 1 (CTR-P-AJRE) or EUR Rev 1 (CTR-P-AJRP).");
+ }
+ 
+ void RequireTitle(std::uint64_t programId, CtrTitleKind title) {
+diff --git a/tools/oot3d/native_game_runtime/oot3d_rom_import_tests.cpp b/tools/oot3d/native_game_runtime/oot3d_rom_import_tests.cpp
+index 19b82ab..477216e 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_rom_import_tests.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_rom_import_tests.cpp
+@@ -556,15 +556,24 @@ std::string IdentifyError(const ri::Source& source, Oot3dNativeGame::CtrTitleKin
+ void TestMm3dTitle(const fs::path& directory) {
+     using Oot3dNativeGame::CtrTitleKind;
+     const auto real = ri::SupportedRevisions(CtrTitleKind::Mm3d);
+-    CHECK(real.size() == 1);
+-    if (real.size() == 1) {
++    CHECK(real.size() == 2);
++    if (real.size() == 2) {
+         CHECK(real[0].Title == CtrTitleKind::Mm3d);
++        CHECK(std::string_view(real[0].Id) == "mm3d-usa-rev1-6eec27b1");
+         CHECK(std::string_view(real[0].Code.Sha256) ==
+               "6eec27b1827eab2c87744ac38066d569ffe6fe75790b1eb3300bd91f5099038d");
+         CHECK(real[0].Code.Bytes == 5967872);
+-        CHECK(real[0].RomFs.Bytes == 664428544);
++        CHECK(real[0].RomFs.Bytes == 650424320);
+         CHECK(real[0].Adapt == ri::Adaptation::None);
+         CHECK(real[0].ExeFs.size() == 2);
++        CHECK(real[1].Title == CtrTitleKind::Mm3d);
++        CHECK(std::string_view(real[1].Id) == "mm3d-eur-rev1-6eec27b1");
++        CHECK(std::string_view(real[1].Code.Sha256) ==
++              "6eec27b1827eab2c87744ac38066d569ffe6fe75790b1eb3300bd91f5099038d");
++        CHECK(real[1].Code.Bytes == 5967872);
++        CHECK(real[1].RomFs.Bytes == 664428544);
++        CHECK(real[1].Adapt == ri::Adaptation::None);
++        CHECK(real[1].ExeFs.size() == 2);
+     }
+     // O catálogo do OoT3D segue com as três receitas de antes, sem ExeFS.
+     const auto oot3d = ri::SupportedRevisions();
+@@ -573,6 +582,7 @@ void TestMm3dTitle(const fs::path& directory) {
+         CHECK(revision.Title == CtrTitleKind::Oot3d);
+         CHECK(revision.ExeFs.empty());
+     }
++    CHECK(ri::SupportedRevisionsText(CtrTitleKind::Mm3d).find("USA Rev 1") != std::string::npos);
+     CHECK(ri::SupportedRevisionsText(CtrTitleKind::Mm3d).find("EUR Rev 1") != std::string::npos);
+     CHECK(ri::SupportedRevisionsText().find("Majora") == std::string::npos);
+ 
+@@ -603,13 +613,12 @@ void TestMm3dTitle(const fs::path& directory) {
+     const fs::path other = directory / "outro.3ds";
+     WriteFile(other, BuildNcsd(CompressedCode(), true, false));
+     std::string message = IdentifyError({ri::SourceKind::Cartridge, other}, CtrTitleKind::Mm3d, catalogue);
+-    CHECK(message.find("não é o Majora's Mask 3D") != std::string::npos);
++    CHECK(message.find("Majora's Mask 3D") != std::string::npos);
+     CHECK(message.find("0004000000033500") != std::string::npos);
++    // USA Rev 1 title ID passes RequireMm3dTitle and reaches revision matching.
+     WriteFile(other, BuildNcsd(code, false, false, kMm3dUsa, {{"icon", icon}, {"banner", banner}}, romfs));
+     message = IdentifyError({ri::SourceKind::Cartridge, other}, CtrTitleKind::Mm3d, catalogue);
+-    CHECK(message.find("USA") != std::string::npos);
+-    CHECK(message.find("ainda não") != std::string::npos);
+-    CHECK(message.find("EUR Rev 1") != std::string::npos);
++    CHECK(message.find("revisão não suportada") != std::string::npos);
+     // EUR com outro code (a Rev 0 tem o mesmo program id): revisão não suportada.
+     Bytes rev0 = code;
+     rev0[5] ^= 1;
+diff --git a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.cpp b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.cpp
+index e61946c..61b6155 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.cpp
+@@ -1,20 +1,42 @@
+-// Teclado do console para o teclado de software do 3DS (nome do arquivo novo
+-// no MM3D): o swkbd do libnx com o que o jogo pediu (dica, texto do botão de
+-// confirmar, tamanho, validação e texto inicial), como o teclado do 3DS
+-// mostraria. Sem teclado (o applet não abre), nullopt: o host confirma o
+-// próprio texto ("Link").
++// Nintendo Switch system keyboard (libnx swkbd) bridge for 3DS file naming.
++//
++// Real-hardware safeguards:
++// - Respects config/skip_switch_keyboard live (Settings -> Game -> File naming)
++//   so players can bypass swkbd and confirm "Link" directly without restarting.
++// - Runs caller-provided BeforeShow/AfterShow hooks via RAII to drain the render
++//   stream, stop deko3d's background present thread, wait for GPU queues idle,
++//   and pause audio before Horizon OS hands vi focus to swkbd.
++// - Uses DecideSwitchKeyboardOutcome() so LibAppletBadExit or blank text can
++//   never trap the console in an infinite reopen loop.
++// - Appends stage-only diagnostics (never the typed name) to file-naming.log.
+ #if defined(__SWITCH__)
+ #include <switch.h>
+ 
+ #include <algorithm>
++#include <cstdio>
+ #include <optional>
+ #include <string>
+ 
++#include "fast/switch_sd_root.h"
+ #include "oot3d_switch_keyboard.h"
++#include "oot3d_switch_keyboard_policy.h"
+ 
+ namespace Oot3dNativeGame {
+ namespace {
+ 
++void TraceSwkbd(const char* line) {
++    if (auto* file = std::fopen(TRIAEVUM_SWITCH_SD_ROOT "/file-naming.log", "a")) {
++        std::fprintf(file, "%s\n", line);
++        std::fclose(file);
++    }
++}
++
++void TraceSwkbdResult(const char* prefix, Result rc) {
++    char line[64];
++    std::snprintf(line, sizeof(line), "%s=0x%08x", prefix, static_cast<unsigned>(rc));
++    TraceSwkbd(line);
++}
++
+ std::string ToUtf8(const std::u16string& text) {
+     std::string out(text.size() * 3U + 1U, '\0');
+     const ssize_t size = utf16_to_utf8(reinterpret_cast<uint8_t*>(out.data()),
+@@ -31,7 +53,6 @@ std::u16string ToUtf16(const char* text) {
+     return out;
+ }
+ 
+-// Tipo do 3DS (Normal, QWERTY, NumPad, Western) no do Switch.
+ SwkbdType SwitchType(uint32_t type) {
+     switch (type) {
+     case 1U: return SwkbdType_QWERTY;
+@@ -41,21 +62,58 @@ SwkbdType SwitchType(uint32_t type) {
+     }
+ }
+ 
+-bool Blank(const std::u16string& text) {
+-    return std::all_of(text.begin(), text.end(), [](char16_t c) { return c == u' ' || c == u'　'; });
+-}
++struct ScopedAppletPause {
++    const SwitchKeyboardHostHooks& Hooks;
++    bool Paused = false;
++
++    explicit ScopedAppletPause(const SwitchKeyboardHostHooks& hooks) : Hooks(hooks) {
++        if (Hooks.BeforeShow) {
++            TraceSwkbd("pause-host");
++            Hooks.BeforeShow();
++            Paused = true;
++        }
++    }
++    ~ScopedAppletPause() {
++        if (Paused && Hooks.AfterShow) {
++            TraceSwkbd("resume-host");
++            Hooks.AfterShow();
++        }
++    }
++};
+ 
+ } // namespace
+ 
+-std::optional<SoftwareKeyboardAnswer> ShowSwitchSoftwareKeyboard(const SoftwareKeyboardRequest& asked) {
+-    // ValidInput do 3DS: 1 NotEmpty, 2 NotEmptyNotBlank, 3 NotBlank, 4 FixedLength.
++std::optional<SoftwareKeyboardAnswer> ShowSwitchSoftwareKeyboard(
++    const SoftwareKeyboardRequest& asked, const SwitchKeyboardHostHooks& hooks) {
++    if (LoadSwitchKeyboardSkip(TRIAEVUM_SWITCH_SD_ROOT "/config")) {
++        TraceSwkbd("skip-setting");
++        return std::nullopt;
++    }
++    if (!appletMainLoop()) {
++        TraceSwkbd("applet-not-running");
++        return std::nullopt;
++    }
++
++    ScopedAppletPause pauseGuard(hooks);
++
++    // ValidInput: 1 NotEmpty, 2 NotEmptyNotBlank, 3 NotBlank, 4 FixedLength.
+     const bool notEmpty = asked.ValidInput == 1U || asked.ValidInput == 2U;
+-    const bool notBlank = asked.ValidInput == 2U || asked.ValidInput == 3U;
+     const bool fixed = asked.ValidInput == 4U && asked.MaxTextLength != 0U;
+     std::u16string initial = asked.InitialText;
+-    for (;;) {
++    uint32_t blankAttempts = 0U;
++
++    for (uint32_t attempt = 0U; attempt <= kMaxSwitchKeyboardBlankRetries; ++attempt) {
++        if (!appletMainLoop()) {
++            TraceSwkbd("applet-exiting");
++            return std::nullopt;
++        }
+         SwkbdConfig keyboard;
+-        if (R_FAILED(swkbdCreate(&keyboard, 0))) return std::nullopt;
++        TraceSwkbd("swkbd-create");
++        const Result createRc = swkbdCreate(&keyboard, 0);
++        if (R_FAILED(createRc)) {
++            TraceSwkbdResult("swkbd-create-rc", createRc);
++            return std::nullopt;
++        }
+         swkbdConfigMakePresetDefault(&keyboard);
+         swkbdConfigSetType(&keyboard, SwitchType(asked.Type));
+         if (asked.MaxTextLength != 0U) swkbdConfigSetStringLenMax(&keyboard, asked.MaxTextLength);
+@@ -66,29 +124,44 @@ std::optional<SoftwareKeyboardAnswer> ShowSwitchSoftwareKeyboard(const SoftwareK
+         }
+         const std::string hint = ToUtf8(asked.HintText);
+         const std::string start = ToUtf8(initial);
+-        // O botão de confirmar é o da direita.
+         const std::string ok =
+             asked.Buttons != 0U ? ToUtf8(asked.ButtonText[asked.Buttons - 1U]) : std::string{};
+         if (!hint.empty()) swkbdConfigSetGuideText(&keyboard, hint.c_str());
+         if (!start.empty()) swkbdConfigSetInitialText(&keyboard, start.c_str());
+         if (!ok.empty()) swkbdConfigSetOkButtonText(&keyboard, ok.c_str());
++
+         char typed[0x400] = {};
++        TraceSwkbd("swkbd-show");
+         const Result rc = swkbdShow(&keyboard, typed, sizeof(typed));
+         swkbdClose(&keyboard);
++        TraceSwkbdResult("swkbd-rc", rc);
++
++        SwitchKeyboardShowStatus status = SwitchKeyboardShowStatus::Ok;
+         if (rc == MAKERESULT(Module_Libnx, LibnxError_LibAppletBadExit)) {
+-            // B: o botão da esquerda, se o jogo deu um; sem ele, o teclado
+-            // do 3DS não fecha, então abre de novo.
+-            if (asked.Buttons >= 2U) return SoftwareKeyboardAnswer{false, {}};
+-            continue;
++            status = SwitchKeyboardShowStatus::BadExit;
++        } else if (R_FAILED(rc)) {
++            status = SwitchKeyboardShowStatus::Failed;
+         }
+-        if (R_FAILED(rc)) return std::nullopt;
+-        std::u16string text = ToUtf16(typed);
+-        if (notBlank && Blank(text)) {
+-            initial = text;
++
++        std::u16string text = status == SwitchKeyboardShowStatus::Ok ? ToUtf16(typed) : std::u16string{};
++        const SwitchKeyboardAction action = DecideSwitchKeyboardOutcome(
++            asked.Buttons, asked.ValidInput, status, text, blankAttempts);
++        switch (action) {
++        case SwitchKeyboardAction::Confirm:
++            return SoftwareKeyboardAnswer{true, std::move(text)};
++        case SwitchKeyboardAction::Cancel:
++            return SoftwareKeyboardAnswer{false, {}};
++        case SwitchKeyboardAction::RetryBlank:
++            TraceSwkbd("swkbd-retry-blank");
++            initial = std::move(text);
++            ++blankAttempts;
+             continue;
++        case SwitchKeyboardAction::FallbackLink:
++            TraceSwkbd("swkbd-fallback-link");
++            return std::nullopt;
+         }
+-        return SoftwareKeyboardAnswer{true, std::move(text)};
+     }
++    return std::nullopt;
+ }
+ 
+ } // namespace Oot3dNativeGame
+diff --git a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.h b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.h
+index 5374e05..e2027dc 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.h
++++ b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard.h
+@@ -1,13 +1,25 @@
+ #pragma once
+-// O teclado do console no lugar do teclado de software do 3DS (Switch).
++// Nintendo Switch system keyboard (swkbd) bridge for 3DS software keyboard
++// requests (MM3D new-file naming).
+ 
++#include <functional>
+ #include <optional>
+ 
+ #include "oot3d_native_a32_ctr_host.h"
+ 
+ namespace Oot3dNativeGame {
+ 
+-// Mostra o swkbd com o que o jogo pediu; nullopt quando ele não abre.
+-std::optional<SoftwareKeyboardAnswer> ShowSwitchSoftwareKeyboard(const SoftwareKeyboardRequest& asked);
++// Optional host hooks executed around blocking Horizon OS swkbdShow() calls so
++// background GPU presentation and audio are cleanly paused while swkbd owns
++// display focus.
++struct SwitchKeyboardHostHooks {
++    std::function<void()> BeforeShow;
++    std::function<void()> AfterShow;
++};
++
++// Shows libnx swkbd using the 3DS request, respecting config/skip_switch_keyboard
++// and bounded retries. Returns std::nullopt to confirm the host's default text ("Link").
++std::optional<SoftwareKeyboardAnswer> ShowSwitchSoftwareKeyboard(
++    const SoftwareKeyboardRequest& asked, const SwitchKeyboardHostHooks& hooks = {});
+ 
+ } // namespace Oot3dNativeGame
+diff --git a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_policy.h b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_policy.h
+new file mode 100644
+index 0000000..450338a
+--- /dev/null
++++ b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_policy.h
+@@ -0,0 +1,82 @@
++#pragma once
++
++// Pure, host-testable policy for the Nintendo Switch software keyboard (swkbd)
++// bridge used by Majora's Mask 3D file naming.
++//
++// Two real-hardware safeguards live here:
++// 1. config/skip_switch_keyboard lets players bypass Horizon OS's swkbd applet
++//    and confirm "Link" directly (matching MM3D-Switch 0.1.0), toggled live in
++//    Settings without needing a restart.
++// 2. Bounded retry / clean fallback rules ensure ShowSwitchSoftwareKeyboard()
++//    can never spin forever on LibAppletBadExit or blank input.
++
++#include <algorithm>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <string>
++
++namespace Oot3dNativeGame {
++
++inline constexpr const char* kSkipSwitchKeyboardFile = "skip_switch_keyboard";
++inline constexpr uint32_t kMaxSwitchKeyboardBlankRetries = 2U;
++
++inline bool LoadSwitchKeyboardSkip(const std::filesystem::path& configDir) {
++    std::error_code error;
++    return std::filesystem::exists(configDir / kSkipSwitchKeyboardFile, error);
++}
++
++inline std::string SaveSwitchKeyboardSkip(const std::filesystem::path& configDir, bool skip) {
++    std::error_code error;
++    std::filesystem::create_directories(configDir, error);
++    const auto path = configDir / kSkipSwitchKeyboardFile;
++    if (skip) {
++        std::ofstream file(path, std::ios::trunc);
++        file << "1\n";
++        return file ? std::string{} : std::string{kSkipSwitchKeyboardFile};
++    }
++    std::filesystem::remove(path, error);
++    return error ? std::string{kSkipSwitchKeyboardFile} : std::string{};
++}
++
++enum class SwitchKeyboardShowStatus : uint8_t {
++    Ok,
++    BadExit,  // LibnxError_LibAppletBadExit (cancel / abnormal exit)
++    Failed,   // Any other non-zero libnx Result
++};
++
++enum class SwitchKeyboardAction : uint8_t {
++    Confirm,       // Return SoftwareKeyboardAnswer{true, text}
++    Cancel,        // Return SoftwareKeyboardAnswer{false, {}}
++    RetryBlank,    // Re-prompt once more with blank input (bounded)
++    FallbackLink,  // Return std::nullopt so host confirms default ("Link")
++};
++
++[[nodiscard]] inline bool IsSwitchKeyboardBlank(const std::u16string& text) {
++    return std::all_of(text.begin(), text.end(), [](char16_t c) { return c == u' ' || c == u'\u3000'; });
++}
++
++[[nodiscard]] inline SwitchKeyboardAction DecideSwitchKeyboardOutcome(
++    uint32_t buttons, uint32_t validInput, SwitchKeyboardShowStatus status,
++    const std::u16string& text, uint32_t blankAttemptsSoFar) {
++    if (status == SwitchKeyboardShowStatus::BadExit) {
++        // When the 3DS request includes a Cancel button (buttons >= 2), honor
++        // cancel cleanly. When buttons < 2, NEVER loop forever reopening swkbd
++        // (which appears as a hang on real Switch hardware); fall back to the
++        // host's default name ("Link").
++        return buttons >= 2U ? SwitchKeyboardAction::Cancel : SwitchKeyboardAction::FallbackLink;
++    }
++    if (status == SwitchKeyboardShowStatus::Failed) {
++        return SwitchKeyboardAction::FallbackLink;
++    }
++    // ValidInput: 1 NotEmpty, 2 NotEmptyNotBlank, 3 NotBlank, 4 FixedLength.
++    const bool notBlank = validInput == 2U || validInput == 3U;
++    if (notBlank && IsSwitchKeyboardBlank(text)) {
++        return blankAttemptsSoFar < kMaxSwitchKeyboardBlankRetries
++                   ? SwitchKeyboardAction::RetryBlank
++                   : SwitchKeyboardAction::FallbackLink;
++    }
++    return SwitchKeyboardAction::Confirm;
++}
++
++} // namespace Oot3dNativeGame
+diff --git a/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_tests.cpp b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_tests.cpp
+new file mode 100644
+index 0000000..ee84124
+--- /dev/null
++++ b/tools/oot3d/native_game_runtime/oot3d_switch_keyboard_tests.cpp
+@@ -0,0 +1,75 @@
++// Host unit tests for the Nintendo Switch software keyboard policy
++// (bounded retries, LibAppletBadExit handling, and config/skip_switch_keyboard).
++#include "oot3d_switch_keyboard_policy.h"
++
++#include <filesystem>
++#include <iostream>
++#include <stdexcept>
++
++namespace {
++
++using namespace Oot3dNativeGame;
++
++void Expect(bool condition, const char* what) {
++    if (!condition) throw std::runtime_error(what);
++}
++
++void TestSkipConfigPersistence() {
++    const auto dir = std::filesystem::temp_directory_path() / "triaevum_switch_keyboard_tests";
++    std::filesystem::remove_all(dir);
++    std::filesystem::create_directories(dir);
++    Expect(!LoadSwitchKeyboardSkip(dir), "default must enable system keyboard");
++    Expect(SaveSwitchKeyboardSkip(dir, true).empty(), "enabling skip flag must succeed");
++    Expect(LoadSwitchKeyboardSkip(dir), "skip flag must read back as true");
++    Expect(SaveSwitchKeyboardSkip(dir, false).empty(), "disabling skip flag must succeed");
++    Expect(!LoadSwitchKeyboardSkip(dir), "skip flag must read back as false");
++    std::filesystem::remove_all(dir);
++}
++
++void TestOutcomes() {
++    constexpr uint32_t kNotEmptyNotBlank = 2U;
++
++    // Regression guard: BadExit with 1 button must fall back to Link instead of
++    // spinning forever reopening swkbd on real hardware.
++    Expect(DecideSwitchKeyboardOutcome(1U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::BadExit, u"", 0U) ==
++               SwitchKeyboardAction::FallbackLink,
++           "BadExit with 1 button must fall back to Link");
++
++    Expect(DecideSwitchKeyboardOutcome(2U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::BadExit, u"", 0U) ==
++               SwitchKeyboardAction::Cancel,
++           "BadExit with 2 buttons must cancel cleanly");
++
++    Expect(DecideSwitchKeyboardOutcome(2U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::Failed, u"", 0U) ==
++               SwitchKeyboardAction::FallbackLink,
++           "non-BadExit failure must fall back to Link");
++
++    // Blank text retries are strictly bounded.
++    Expect(DecideSwitchKeyboardOutcome(1U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::Ok, u"   ", 0U) ==
++               SwitchKeyboardAction::RetryBlank,
++           "first blank attempt retries");
++    Expect(DecideSwitchKeyboardOutcome(1U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::Ok, u"   ", 1U) ==
++               SwitchKeyboardAction::RetryBlank,
++           "second blank attempt retries");
++    Expect(DecideSwitchKeyboardOutcome(1U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::Ok, u"   ",
++                                       kMaxSwitchKeyboardBlankRetries) ==
++               SwitchKeyboardAction::FallbackLink,
++           "blank retries must terminate and fall back to Link");
++
++    Expect(DecideSwitchKeyboardOutcome(1U, kNotEmptyNotBlank, SwitchKeyboardShowStatus::Ok, u"Link", 0U) ==
++               SwitchKeyboardAction::Confirm,
++           "non-blank text confirms cleanly");
++}
++
++} // namespace
++
++int main() {
++    try {
++        TestSkipConfigPersistence();
++        TestOutcomes();
++    } catch (const std::exception& error) {
++        std::cerr << "FAIL: " << error.what() << '\n';
++        return 1;
++    }
++    std::cout << "oot3d_switch_keyboard_tests ok\n";
++    return 0;
++}
+diff --git a/tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp b/tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp
+index 88f5a4a..f231a61 100644
+--- a/tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp
++++ b/tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp
+@@ -41,6 +41,7 @@ public:
+   }
+   void AppendMenuSections(std::vector<Menu::Section> &sections) override {
+     AppendVideoMenuSections(mState, sections);
++    AppendSwitchFileNamingMenuSection(mState->Config, sections);
+   }
+   const char *Label() const noexcept override { return "Video"; }
+   void Draw() override {

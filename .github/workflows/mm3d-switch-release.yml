@@ -1,0 +1,139 @@
+name: Majora ReMasked Switch (Verification & Kit)
+on:
+  workflow_dispatch:
+concurrency:
+  group: mm3d-switch-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  switch-verify:
+    name: Switch guards, host tests & devkitA64 compile check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: GustavoHenriqueRocha/MM3D-Switch
+          ref: 08f6872
+          path: switch-engine
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: nlohmann/json
+          ref: v3.11.3
+          path: deps/nlohmann-json
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: ocornut/imgui
+          ref: v1.91.5
+          path: deps/imgui
+          persist-credentials: false
+      - name: Install host C++ compiler for unit tests
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends g++ python3
+      - name: Read release version
+        id: version
+        run: |
+          VERSION=$(python3 tools/mm3d/release_version.py)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Apply Majora ReMasked Switch patch
+        run: |
+          python3 tools/mm3d/switch/apply_remasked_switch.py \
+            --engine switch-engine \
+            --version "${{ steps.version.outputs.version }}"
+      - name: Run Switch bug guards
+        run: python3 switch-engine/tests/switch/test_bug_guards.py
+      - name: Run Switch host C++ unit tests
+        run: |
+          set -e
+          SW="$PWD/switch-engine"
+          RT="$SW/tools/oot3d/native_game_runtime"
+          INCS=(
+            "-I$RT"
+            "-I$SW/tools/oot3d/ui_menu"
+            "-I$SW/tools/three_ds/input"
+            "-I$SW/tools/oot3d/native_a32_runtime/upstream"
+            "-I$SW/runtime/three_ds_recomp/include"
+            "-I$SW/runtime/three_ds_recomp/src"
+            "-I$PWD/deps/nlohmann-json/include"
+          )
+          g++ -std=c++20 -O2 -Wall -Wextra "${INCS[@]}" \
+            "$RT/oot3d_switch_keyboard_tests.cpp" -o "$RUNNER_TEMP/test_swkbd"
+          "$RUNNER_TEMP/test_swkbd"
+
+          g++ -std=c++20 -O2 -Wall -Wextra "${INCS[@]}" \
+            "$RT/oot3d_menu_rows_tests.cpp" "$RT/oot3d_menu_rows.cpp" \
+            "$SW/tools/oot3d/ui_menu/oot3d_menu_model.cpp" \
+            "$SW/tools/oot3d/ui_menu/oot3d_menu_sections.cpp" \
+            "$RT/oot3d_game_language.cpp" "$RT/oot3d_native_control_config.cpp" \
+            "$SW/tools/three_ds/input/three_ds_input.cpp" \
+            "$SW/tools/three_ds/input/three_ds_motion_composition.cpp" \
+            "$SW/runtime/three_ds_recomp/src/ship/config/ConfigPersistence.cpp" \
+            -o "$RUNNER_TEMP/test_menu_rows"
+          "$RUNNER_TEMP/test_menu_rows"
+
+          g++ -std=c++20 -O2 -Wall -Wextra "${INCS[@]}" \
+            "$RT/oot3d_rom_import_tests.cpp" "$RT/oot3d_rom_import.cpp" \
+            -o "$RUNNER_TEMP/test_rom_import"
+          "$RUNNER_TEMP/test_rom_import"
+      - name: Cross-compile modified Switch AArch64 sources with devkitA64
+        run: |
+          set -e
+          SW="$PWD/switch-engine"
+          RT="$SW/tools/oot3d/native_game_runtime"
+          PICA_INC=$(dirname "$(find "$SW" -name "oot3d_native_pica_frontend.h" | head -n 1)")
+          CXX="/opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++"
+          SW_FLAGS=(
+            -std=gnu++20 -O2 -Wall -Wextra -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+            -D__SWITCH__ -DTRIAEVUM_SWITCH_PRODUCT_MM3D=1 '-DTRIAEVUM_SWITCH_SD_DIR="/switch/Majora-ReMasked"'
+            -isystem /opt/devkitpro/libnx/include -isystem /opt/devkitpro/portlibs/switch/include
+            "-I$RT" "-I$PICA_INC"
+            "-I$SW/tools/oot3d/ui_menu"
+            "-I$SW/tools/three_ds/input"
+            "-I$SW/tools/oot3d/native_a32_runtime/upstream"
+            "-I$SW/runtime/three_ds_recomp/include"
+            "-I$SW/runtime/three_ds_recomp/src"
+            "-I$PWD/deps/nlohmann-json/include"
+            "-I$PWD/deps/imgui"
+          )
+          for f in \
+            "$RT/oot3d_switch_keyboard.cpp" \
+            "$RT/oot3d_rom_import.cpp" \
+            "$RT/oot3d_switch_rom_import.cpp" \
+            "$RT/oot3d_menu_rows.cpp" \
+            "$SW/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp" \
+            "$RT/oot3d_native_a32_ctr_host_applet.cpp"
+          do
+            echo "Cross-compiling $(basename "$f")..."
+            "$CXX" "${SW_FLAGS[@]}" -c "$f" -o "$RUNNER_TEMP/$(basename "$f").o"
+          done
+          echo "Cross-compiling gfx_deko3d.cpp..."
+          "$CXX" "${SW_FLAGS[@]}" '-DImTextureID=void*' -c \
+            "$SW/runtime/three_ds_recomp/src/fast/backends/gfx_deko3d.cpp" \
+            -o "$RUNNER_TEMP/gfx_deko3d.o"
+      - name: Package ROM-free Switch patch kit
+        run: |
+          mkdir -p artifacts/switch-kit
+          cp tools/mm3d/switch/remasked-switch.patch \
+             tools/mm3d/switch/apply_remasked_switch.py \
+             tools/mm3d/switch/README-Switch.txt \
+             artifacts/switch-kit/
+          printf 'version=%s\nupstream_repo=GustavoHenriqueRocha/MM3D-Switch\nupstream_commit=08f6872\n' \
+            "${{ steps.version.outputs.version }}" > artifacts/switch-kit/MANIFEST.txt
+          tar -czf "artifacts/Majora-ReMasked-${{ steps.version.outputs.version }}-Switch-PatchKit.tar.gz" \
+            -C artifacts switch-kit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Majora-ReMasked-${{ steps.version.outputs.version }}-Switch-PatchKit-${{ steps.version.outputs.sha }}
+          path: artifacts/Majora-ReMasked-*-Switch-PatchKit.tar.gz
+          if-no-files-found: error
+          retention-days: 14
