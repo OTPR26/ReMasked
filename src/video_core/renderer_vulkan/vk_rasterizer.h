@@ -105,6 +105,12 @@ public:
         if(!midpoint_target_frame)return PresentationStatus::WaitingScene;
         if(!IsCompletedCapture(midpoint_target_frame,completed))return PresentationStatus::FrameMismatch;
         if(!midpoint_frame_interpolated)return PresentationStatus::NoMidpoint;
+        // Replay omits the save cards and the world map's terrain layer.
+        // Use complete guest frames only while those layouts are submitted.
+        const auto generation = MM3D::LinkPoseCapture::interpolation_generation.load();
+        if (MM3D::FileSelectInterpolation::Owner(completed, generation) ||
+            MM3D::InventoryInterpolation::Owner(completed, generation, /*world_map_only=*/true))
+            return PresentationStatus::UnsupportedHud;
         if(midpoint_hud_frame!=midpoint_target_frame)return PresentationStatus::NoHud;
         if(midpoint_hud_failed || midpoint_scene_clear.Pending(*midpoint_target_frame))
             return PresentationStatus::UnsupportedHud;
