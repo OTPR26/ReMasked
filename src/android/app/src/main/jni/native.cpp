@@ -643,7 +643,7 @@ jobjectArray Java_org_citra_citra_1emu_NativeLibrary_getReMaskedCheatLabels(
 
 // Read the game's CommonData and the native file index between emulation steps.
 // Include only the prefix used by the editor; the final byte identifies the slot.
-constexpr unsigned LiveSize = 0x1214, CommonData = 0x7751d8;
+constexpr unsigned BombersStart = 0x138f, LiveSize = BombersStart + 5, CommonData = 0x7751d8;
 using LiveBytes = std::array<u8, LiveSize + 1>;
 static bool ReadLiveSave(LiveBytes& bytes) {
     if (!live_save_session) return false;
@@ -703,13 +703,37 @@ JNIEXPORT jboolean JNICALL Java_org_citra_citra_1emu_NativeLibrary_applyLiveSave
     env->GetByteArrayRegion(before, 0, original.size(), reinterpret_cast<jbyte*>(original.data()));
     env->GetByteArrayRegion(edited, 0, draft.size(), reinterpret_cast<jbyte*>(draft.data()));
     if (current.back() != original.back() || original.back() != draft.back()) return false;
+    if (!std::equal(original.begin() + BombersStart, original.end() - 1, draft.begin() + BombersStart)) {
+        unsigned digits = 0;
+        for (unsigned i = BombersStart; i < LiveSize; ++i) {
+            if (current[i] != original[i] || draft[i] < 1 || draft[i] > 5) return false;
+            digits |= 1u << draft[i];
+        }
+        if (digits != 0x3e) return false;
+    }
+    constexpr unsigned nameStart = 0x128, nameEnd = nameStart + 16;
+    if (!std::equal(original.begin() + nameStart, original.begin() + nameEnd, draft.begin() + nameStart)) {
+        bool padding = false, has_text = false;
+        for (unsigned i = nameStart; i < nameEnd; i += 2) {
+            if (current[i] != original[i] || current[i+1] != original[i+1]) return false;
+            const unsigned ch = draft[i] | (draft[i+1] << 8);
+            if (!ch) {
+                padding = true;
+                continue;
+            }
+            if (padding || ch < 32 || (ch >= 127 && ch <= 159) || (ch >= 0xd800 && ch <= 0xdfff) ||
+                ch == 0x2028 || ch == 0x2029 || ch >= 0xfffe) return false;
+            has_text |= ch != ' ';
+        }
+        if (!has_text) return false;
+    }
     for (unsigned i = 0; i < LiveSize; ++i) {
         if (original[i] == draft[i]) continue;
-        const bool editable = (i >= 0x24 && i < 0x26) || (i >= 0x13a && i < 0x13e) ||
+        const bool editable = (i >= nameStart && i < nameEnd) || (i >= 0x24 && i < 0x26) || (i >= 0x13a && i < 0x13e) ||
             i == 0x13f || (i >= 0x140 && i < 0x142) || i == 0x17a || (i >= 0x17c && i < 0x194) ||
             (i >= 0x194 && i <= 0x1b2) || i == 0x1b9 || i == 0x1be || i == 0x1f4 ||
             (i >= 0x1f8 && i < 0x200) || (i >= 0x206 && i < 0x20a) ||
-            (i >= 0x210 && i < 0x214) || (i >= 0x1210 && i < 0x1214);
+            (i >= 0x210 && i < 0x214) || (i >= 0x1210 && i < 0x1214) || i >= BombersStart;
         if (!editable || current[i] != original[i]) return false;
     }
     auto& memory = Core::System::GetInstance().Memory();

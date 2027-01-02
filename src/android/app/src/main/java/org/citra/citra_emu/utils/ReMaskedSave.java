@@ -25,8 +25,49 @@ public final class ReMaskedSave {
             draft[3] != 8 || word(CRC) != checksum(draft) || word(HEARTS) < 48 || word(HEARTS) > 320)
             throw new IOException("This slot does not contain a supported save.");
     }
+    private static final int NAME = 0x128, NAME_LENGTH = 8;
+    public String playerName() {
+        StringBuilder name = new StringBuilder(NAME_LENGTH);
+        for (int i = 0; i < NAME_LENGTH; ++i) {
+            int ch = word(NAME + i * 2);
+            if (ch == 0 || ch == 0xffff) break;
+            name.append((char)ch);
+        }
+        return name.toString();
+    }
+    public static boolean validPlayerName(String name) {
+        if (name.length() > NAME_LENGTH || name.trim().isEmpty()) return false;
+        for (int i = 0; i < name.length(); ++i) {
+            char ch = name.charAt(i);
+            if (Character.isISOControl(ch) || Character.isSurrogate(ch) || ch >= 0xfffe ||
+                ch == 0x2028 || ch == 0x2029) return false;
+        }
+        return true;
+    }
+    public void setPlayerName(String name) {
+        if (!validPlayerName(name)) throw new IllegalArgumentException();
+        for (int i = 0; i < NAME_LENGTH; ++i)
+            putWord(NAME + i * 2, i < name.length() ? name.charAt(i) : 0);
+    }
+    // Three lottery draws and the spider house sequence precede the five digits.
+    private static final int BOMBERS = 0x138f;
+    public String bombersCode() {
+        StringBuilder code = new StringBuilder(5);
+        for (int i = 0; i < 5; ++i) {
+            int digit = value(BOMBERS + i);
+            if (digit < 1 || digit > 5 || code.indexOf(Integer.toString(digit)) >= 0) return "";
+            code.append(digit);
+        }
+        return code.toString();
+    }
+    public void setBombersCode(String code) {
+        if (code.length() != 5 || bombersCode().isEmpty()) throw new IllegalArgumentException();
+        for (char digit = '1'; digit <= '5'; ++digit)
+            if (code.indexOf(digit) < 0) throw new IllegalArgumentException();
+        for (int i = 0; i < 5; ++i) draft[BOMBERS + i] = (byte)(code.charAt(i) - '0');
+    }
     public ReMaskedSave(byte[] live) {
-        if (live.length != 0x1215 || (live[0x1214] & 255) > 2) throw new IllegalArgumentException("Invalid active file");
+        if (live.length != 0x1395 || (live[0x1394] & 255) > 2) throw new IllegalArgumentException("Invalid active file");
         path = null;
         checkpoint = null;
         original = live.clone();

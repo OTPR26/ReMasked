@@ -410,7 +410,39 @@ class DekuiSettingsActivity : AppCompatActivity() {
                 addButton("Apply to File $fileNumber") { confirmSaveOverwrite(fileNumber, save) }
                 addButton("Discard edits") { drafts.remove(trackerSlot); render() }
             }
+            fun editField(label: String, current: String, hint: String, type: Int,
+                          valid: (String) -> Boolean, update: (String) -> Unit) {
+                menu.add(menu.choiceRow(label, current) {
+                    val input = android.widget.EditText(this).apply {
+                        inputType = type
+                        setText(current)
+                        setSelectAllOnFocus(true)
+                    }
+                    val dialog = android.app.AlertDialog.Builder(this)
+                        .setTitle(label)
+                        .setMessage(hint)
+                        .setView(input)
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton(if (inGame) "Apply" else "Done", null)
+                        .show()
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val next = input.text.toString()
+                        if (valid(next)) {
+                            update(next)
+                            applyLive()
+                            dialog.dismiss()
+                            render()
+                        } else {
+                            input.error = hint
+                        }
+                    }
+                    input.requestFocus()
+                })
+            }
             menu.group("Stats & meters", if (inGame) "Editing active File ${trackerSlot+1}. Save in game to keep edits." else "Editing File ${trackerSlot+1}. Apply changes under Save file.")
+            editField("Player name", save.playerName(), "Enter a name of 1 to 8 characters.",
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                ReMaskedSave::validPlayerName, save::setPlayerName)
             slider("Heart capacity", save.word(ReMaskedSave.HEARTS)/16f, 3f, 20f, format = { it.toInt().toString() }) {
                 save.setHearts(it.toInt()); applyLive(); if (!editingSlider) render()
             }
@@ -457,6 +489,14 @@ class DekuiSettingsActivity : AppCompatActivity() {
                 }
             }
             section("Quest & dungeons")
+            val code = save.bombersCode()
+            if (code.isEmpty()) {
+                info("Bombers’ code", "Unavailable")
+            } else {
+                editField("Bombers’ code", code, "Use each digit from 1 to 5 exactly once.",
+                    android.text.InputType.TYPE_CLASS_NUMBER, { it.toList().sorted() == "12345".toList() },
+                    save::setBombersCode)
+            }
             for ((bit, name) in songs + remains.mapIndexed { i, name -> i to "$name’s Remains" }) {
                 toggle(name, save.flag(bit)) { save.setQuestFlag(bit,it); applyLive(); render() }
             }
