@@ -213,7 +213,8 @@ struct Hook {
         for(unsigned i=0;i<5;++i) {
             auto child=m.Read(*list+4*i);if(!child)return false;
             int role=-1;for(unsigned j=0;j<5;++j)if(Named(m,*child,names[j]))role=j;
-            if(role<0||(found&(1u<<role)))return false;found|=1u<<role;
+            if(role<0||(found&(1u<<role)))return false;
+            found|=1u<<role;
             if(role>=3) {
                 auto flags=m.Read(*child+0xd4);
                 if(!flags||!helper.Stage(m,writes,*child+0xd4,*flags&~1u))return false;
@@ -259,7 +260,8 @@ struct Hook {
         for(unsigned i=0;i<4;++i) {
             auto child=m.Read(*list+4*i);if(!child)return false;
             int role=-1;for(unsigned j=0;j<4;++j)if(Named(m,*child,names[j]))role=j;
-            if(role<0||(found&(1u<<role)))return false;found|=1u<<role;
+            if(role<0||(found&(1u<<role)))return false;
+            found|=1u<<role;
             if(role) {
                 if(role==1&&mask_menu&&!ShowMaskTitle(m,*child,writes))return false;
                 if(!Move(m,*child,role==1?Prompt:role==2?Return:Confirm,writes,seen))return false;
@@ -272,7 +274,8 @@ struct Hook {
             for(unsigned k=0;k<part_count;++k) {
                 auto node=m.Read(*sub+4*k);if(!node)return false;
                 const int part=Named(m,*node,mask_menu?"mask_set_pos_g":"item_set_pos_g")?0:Named(m,*node,mask_menu?"mask_panel_g":"item_panel_g")?1:!mask_menu&&Named(m,*node,"right_base_g")?2:-1;
-                if(part<0||(parts&(1u<<part)))return false;parts|=1u<<part;
+                if(part<0||(parts&(1u<<part)))return false;
+                parts|=1u<<part;
                 if(part==2&&frame_horizontal) {
                     auto list=m.Read(*node+0x14),count=m.Read(*node+0x18);
                     if(!list||count!=std::optional<U32>(5)||!Pointer(*list,20))return false;
@@ -281,7 +284,8 @@ struct Hook {
                     for(unsigned j=0;j<5;++j) {
                         auto child=m.Read(*list+j*4);if(!child)return false;
                         int slot=-1;for(unsigned k=0;k<5;++k)if(Named(m,*child,strip[k]))slot=k;
-                        if(slot<0||(found&(1u<<slot)))return false;found|=1u<<slot;
+                        if(slot<0||(found&(1u<<slot)))return false;
+                        found|=1u<<slot;
                         if(!Move(m,*child,Right,writes,seen,slot<4?slot:-1))return false;
                     }
                 } else if(!Move(m,*node,part==2?Right:Panel,writes,seen))return false;
@@ -396,7 +400,8 @@ struct Hook {
             upper_background=layout==background&&(background_draw++%2==1);
             const bool ok=photo_menu?PreparePhoto(m,layout,writes):Prepare(m,layout,writes);upper_background=false;if(!ok)return;
         }
-        for(auto w:writes)m.Write(w.address,w.after);frames.back()=std::move(writes);
+        for(auto w:writes)m.Write(w.address,w.after);
+        frames.back()=std::move(writes);
     }
     template<class M> void End(M& m) {
         if(frames.empty())return;

@@ -751,7 +751,8 @@ struct Hook {
         std::array<float,2> nx{},ny{},tx{},ty{},sc{};
         for(unsigned i=0;i<2;++i) {
             auto xb=m.Read(inventory_owner+0x84+i*12),yb=m.Read(inventory_owner+0x88+i*12);
-            if(!xb||!yb)return false;nx[i]=std::bit_cast<float>(*xb);ny[i]=std::bit_cast<float>(*yb);
+            if(!xb||!yb)return false;
+            nx[i]=std::bit_cast<float>(*xb);ny[i]=std::bit_cast<float>(*yb);
             unsigned c=(*state>>(i*16))&255,r=(*state>>(i*16+8))&255;
             if(c>equipped_column||r>=4||!std::isfinite(nx[i])||!std::isfinite(ny[i]))return false;
             if(c==equipped_column){sc[i]=row_scale;tx[i]=row_x+row_scale*(32+r*row_spacing);ty[i]=row_y+32*row_scale+bar_slide_y;}
@@ -788,7 +789,8 @@ struct Hook {
                 for(unsigned i=0;i<5;++i) {
                     auto child=m.Read(*children+i*4);if(!child) return false;
                     int role=-1;for(unsigned j=0;j<5;++j) if(Named(m,*child,names[j])) role=j;
-                    if(role<0||(found&(1u<<role))) return false;found|=1u<<role;
+                    if(role<0||(found&(1u<<role))) return false;
+                    found|=1u<<role;
                     if(screen==5||role==3) { // Gear Options is no longer exposed.
                         auto flags=m.Read(*child+0xd4);
                         if(!flags||!Stage(m,writes,*child+0xd4,*flags&~1u)) return false;
@@ -830,7 +832,8 @@ struct Hook {
         for(unsigned i=0;i<5;++i) {
             auto child=m.Read(*list+i*4);if(!child) return false;
             int role=-1;for(unsigned j=0;j<5;++j) if(Named(m,*child,names[j])) role=j;
-            if(role<0||(found&(1u<<role))) return false;found|=1u<<role;
+            if(role<0||(found&(1u<<role))) return false;
+            found|=1u<<role;
             if(!Transform(m,*child,writes,seen,GearTransform(GearMenu::Right,role<4?role:-1))) return false;
         }
         return found==31;
