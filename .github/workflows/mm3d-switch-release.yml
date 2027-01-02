@@ -1,5 +1,11 @@
 name: Majora ReMasked Switch (Verification & Kit)
 on:
+  push:
+    branches: ['release-*']
+    paths:
+      - 'tools/mm3d/switch/**'
+      - '.github/workflows/mm3d-switch-release.yml'
+      - 'resources/mm3d/release-version.txt'
   workflow_dispatch:
 concurrency:
   group: mm3d-switch-${{ github.ref }}
