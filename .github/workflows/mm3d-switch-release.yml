@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: GustavoHenriqueRocha/MM3D-Switch
-          ref: 08f6872
+          ref: 08f6872618c6fafce639fe426a3da5f83bd04ed3
           path: switch-engine
           persist-credentials: false
       - uses: actions/checkout@v6
