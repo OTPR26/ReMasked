@@ -37,7 +37,7 @@ struct Session {
         slot = n;
         original.clear();
         if (live) {
-            original.resize(0x1215);
+            original.resize(LiveSnapshotSize);
             if (remasked_save_snapshot(original.data(), original.size()))
                 slot = original.back();
             else

@@ -3,7 +3,10 @@
 #include "citra_qt/dekui_setting_rows.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPainter>
@@ -67,7 +70,48 @@ public:
             if(question.clickedButton()==overwrite && (!idle() || !save->commit()))
                 QMessageBox::warning(parent,QStringLiteral("Save editor"),QStringLiteral("The save changed or is unavailable. Reopen the Editor before applying changes."));
         };
-        populate(editor,progress,save,confirm,idle);
+        auto promptText=[this,parent](TextPrompt prompt) {
+            QDialog dialog(parent);
+            dialog.setWindowTitle(Text(prompt.title));
+            dialog.setProperty("dekuiMenu",true);
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* hintLabel=new QLabel(Text(prompt.hint),&dialog);
+            hintLabel->setWordWrap(true);
+            layout->addWidget(hintLabel);
+            auto* input=new QLineEdit(Text(prompt.current),&dialog);
+            input->setMaxLength(prompt.digits_only ? 5 : NameLength);
+            input->selectAll();
+            layout->addWidget(input);
+            auto* errorLabel=new QLabel(&dialog);
+            errorLabel->setWordWrap(true);
+            errorLabel->setStyleSheet(QStringLiteral("color:#ff8a8a;"));
+            errorLabel->hide();
+            layout->addWidget(errorLabel);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel,&dialog);
+            auto* ok=buttons->addButton(save->live ? QStringLiteral("Apply") : QStringLiteral("Done"),QDialogButtonBox::AcceptRole);
+            ok->setDefault(true);
+            layout->addWidget(buttons);
+            QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            QObject::connect(ok,&QPushButton::clicked,&dialog,[&] {
+                const std::string next=input->text().toStdString();
+                if(!prompt.validate(next)) {
+                    errorLabel->setText(Text(prompt.hint));
+                    errorLabel->show();
+                    input->setFocus();
+                    return;
+                }
+                const auto result=prompt.commit(next);
+                if(result.Error) {
+                    errorLabel->setText(Text(result.Message));
+                    errorLabel->show();
+                    return;
+                }
+                dialog.accept();
+            });
+            input->setFocus();
+            dialog.exec();
+        };
+        populate(editor,progress,save,confirm,idle,promptText);
         // The four temples are subsections of Quest & dungeons on the Odin.
         Menu::Tab grouped{"Editor",{}};
         for(auto& row:editor.Rows) {
@@ -147,7 +191,9 @@ public:
                 control=combo;break;
             }
             case Menu::RowKind::Action: {
-                auto* button=new DesktopRows::Action(name);
+                const QString dynamic=row.DynamicText ? Text(row.DynamicText()) : QString{};
+                const QString trailing=dynamic.isEmpty() ? QStringLiteral("›") : (dynamic + QStringLiteral("  ›"));
+                auto* button=new DesktopRows::Action(name,trailing);
                 QObject::connect(button,&QPushButton::clicked,button,[run=row.Activate,finish]{finish(run());});
                 control=button;break;
             }

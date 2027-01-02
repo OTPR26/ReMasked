@@ -17,6 +17,116 @@ inline void put(Bytes& b, int at, int n) {
     b[at] = n & 255;
     b[at + 1] = n >> 8;
 }
+constexpr int NameOffset = 0x128;
+constexpr int NameLength = 8;
+// Three lottery draws and the spider house sequence precede the five digits.
+constexpr int BombersOffset = 0x138f;
+constexpr size_t LiveSize = BombersOffset + 5;
+constexpr size_t LiveSnapshotSize = LiveSize + 1;
+inline bool decodeUtf8PlayerName(const std::string& utf8, std::vector<uint16_t>& units) {
+    units.clear();
+    bool has_text = false;
+    size_t i = 0;
+    while (i < utf8.size()) {
+        const uint8_t b0 = static_cast<uint8_t>(utf8[i]);
+        uint32_t cp = 0;
+        if (b0 < 0x80) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 & 0xe0) == 0xc0) {
+            if (i + 1 >= utf8.size()) return false;
+            const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1]);
+            if ((b1 & 0xc0) != 0x80) return false;
+            cp = ((b0 & 0x1fu) << 6) | (b1 & 0x3fu);
+            if (cp < 0x80) return false;
+            i += 2;
+        } else if ((b0 & 0xf0) == 0xe0) {
+            if (i + 2 >= utf8.size()) return false;
+            const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1]);
+            const uint8_t b2 = static_cast<uint8_t>(utf8[i + 2]);
+            if ((b1 & 0xc0) != 0x80 || (b2 & 0xc0) != 0x80) return false;
+            cp = ((b0 & 0x0fu) << 12) | ((b1 & 0x3fu) << 6) | (b2 & 0x3fu);
+            if (cp < 0x800) return false;
+            i += 3;
+        } else {
+            return false;
+        }
+        if (cp < 32 || (cp >= 127 && cp <= 159) || (cp >= 0xd800 && cp <= 0xdfff) ||
+            cp == 0x2028 || cp == 0x2029 || cp >= 0xfffe)
+            return false;
+        if (units.size() >= NameLength) return false;
+        if (cp != ' ') has_text = true;
+        units.push_back(static_cast<uint16_t>(cp));
+    }
+    return has_text;
+}
+inline std::string playerName(const Bytes& b) {
+    if (b.size() < static_cast<size_t>(NameOffset + NameLength * 2)) return {};
+    std::string out;
+    for (int i = 0; i < NameLength; ++i) {
+        const uint16_t ch = static_cast<uint16_t>(word(b, NameOffset + i * 2));
+        if (ch == 0 || ch == 0xffff) break;
+        if (ch < 0x80) {
+            out.push_back(static_cast<char>(ch));
+        } else if (ch < 0x800) {
+            out.push_back(static_cast<char>(0xc0 | (ch >> 6)));
+            out.push_back(static_cast<char>(0x80 | (ch & 0x3f)));
+        } else {
+            out.push_back(static_cast<char>(0xe0 | (ch >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((ch >> 6) & 0x3f)));
+            out.push_back(static_cast<char>(0x80 | (ch & 0x3f)));
+        }
+    }
+    return out;
+}
+inline bool validPlayerName(const std::string& utf8) {
+    std::vector<uint16_t> units;
+    return decodeUtf8PlayerName(utf8, units);
+}
+inline bool setPlayerName(Bytes& b, const std::string& utf8) {
+    if (b.size() < static_cast<size_t>(NameOffset + NameLength * 2)) return false;
+    std::vector<uint16_t> units;
+    if (!decodeUtf8PlayerName(utf8, units)) return false;
+    for (int i = 0; i < NameLength; ++i)
+        put(b, NameOffset + i * 2, i < static_cast<int>(units.size()) ? units[i] : 0);
+    return true;
+}
+inline std::string bombersCode(const Bytes& b) {
+    if (b.size() < LiveSize) return {};
+    std::string code;
+    code.reserve(5);
+    unsigned seen = 0;
+    for (int i = 0; i < 5; ++i) {
+        const int digit = b[BombersOffset + i];
+        if (digit < 1 || digit > 5 || (seen & (1u << digit))) return {};
+        seen |= 1u << digit;
+        code.push_back(static_cast<char>('0' + digit));
+    }
+    return code;
+}
+inline bool validBombersCode(const std::string& code) {
+    if (code.size() != 5) return false;
+    unsigned seen = 0;
+    for (char ch : code) {
+        if (ch < '1' || ch > '5') return false;
+        seen |= 1u << (ch - '0');
+    }
+    return seen == 0x3e;
+}
+inline bool setBombersCode(Bytes& b, const std::string& code) {
+    if (!validBombersCode(code) || bombersCode(b).empty()) return false;
+    for (int i = 0; i < 5; ++i) b[BombersOffset + i] = static_cast<uint8_t>(code[i] - '0');
+    return true;
+}
+struct TextPrompt {
+    std::string title;
+    std::string current;
+    std::string hint;
+    bool digits_only = false;
+    std::function<bool(const std::string&)> validate;
+    std::function<Menu::WriteResult(const std::string&)> commit;
+};
+using PromptText = std::function<void(TextPrompt)>;
 inline uint16_t checksum(const Bytes& b) {
     uint16_t crc = 0x1017;
     for (size_t i = 0; i < b.size(); ++i) {
@@ -87,7 +197,8 @@ inline std::string ratio(int n, int total) {
 
 template<class Session>
 inline void populate(Menu::Tab& editor, Menu::Tab& progress, std::shared_ptr<Session> s,
-                     std::function<void()> confirm, std::function<bool()> idle) {
+                     std::function<void()> confirm, std::function<bool()> idle,
+                     PromptText promptText = {}) {
     auto heading = [](Menu::Tab& tab, std::string text) {
         Menu::Row row;
         row.Key = text;
@@ -171,7 +282,53 @@ inline void populate(Menu::Tab& editor, Menu::Tab& progress, std::shared_ptr<Ses
         editor.Rows.push_back(std::move(row));
     };
     using K = Menu::RowKind;
+    auto textField = [&](std::string label, std::string hint, bool digitsOnly,
+                         std::function<std::string(const Bytes&)> readText,
+                         std::function<bool(const std::string&)> validateText,
+                         std::function<bool(Bytes&, const std::string&)> writeText,
+                         std::function<bool(const Bytes&)> ready = nullptr,
+                         std::string unavailableText = {}) {
+        Menu::Row row;
+        row.Key = label;
+        row.Kind = K::Action;
+        row.Help = warning;
+        row.DynamicText = [s, readText, unavailableText] {
+            if (s->draft.empty()) return std::string{};
+            auto text = readText(s->draft);
+            return text.empty() ? unavailableText : text;
+        };
+        row.Available = [s, idle, ready, promptText] {
+            return static_cast<bool>(promptText) && s->writable() && (s->live || idle()) &&
+                   (!ready || ready(s->draft));
+        };
+        row.UnavailableReason = unavailableText.empty()
+                                    ? "Load a supported save. Classic Saving checkpoints can be edited during gameplay."
+                                    : "Unavailable for this save file.";
+        row.Activate = [s, idle, promptText, label, hint, digitsOnly, readText, validateText, writeText]() -> Menu::WriteResult {
+            if (!promptText || !s->writable() || (!s->live && !idle()))
+                return Menu::WriteResult{"The save is busy.", true};
+            promptText(TextPrompt{
+                label,
+                readText(s->draft),
+                hint,
+                digitsOnly,
+                validateText,
+                [s, idle, validateText, writeText](const std::string& next) -> Menu::WriteResult {
+                    if (!validateText(next))
+                        return Menu::WriteResult{"Invalid value.", true};
+                    if (!s->live && !idle())
+                        return Menu::WriteResult{"The save is busy.", true};
+                    return s->edit([&](Bytes& b) { writeText(b, next); });
+                }});
+            return Menu::WriteResult{};
+        };
+        editor.Rows.push_back(std::move(row));
+    };
     heading(editor, "Stats & meters");
+    textField(
+        "Player name", "Enter a name of 1 to 8 characters.", false,
+        [](const Bytes& b) { return playerName(b); }, validPlayerName,
+        [](Bytes& b, const std::string& next) { return setPlayerName(b, next); });
     field(
         "Heart capacity", K::Number, 3, 20, [](auto& b) { return word(b, 0x13a) / 16; },
         [](auto& b, int v) {
@@ -265,6 +422,11 @@ inline void populate(Menu::Tab& editor, Menu::Tab& progress, std::shared_ptr<Ses
             });
     };
     heading(editor, "Quest & dungeons");
+    textField(
+        "Bombers’ code", "Use each digit from 1 to 5 exactly once.", true,
+        [](const Bytes& b) { return bombersCode(b); }, validBombersCode,
+        [](Bytes& b, const std::string& next) { return setBombersCode(b, next); },
+        [](const Bytes& b) { return !bombersCode(b).empty(); }, "Unavailable");
     for (auto e : songs)
         quest(e.name, e.id);
     for (int i = 0; i < 4; ++i)

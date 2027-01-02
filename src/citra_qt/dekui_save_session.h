@@ -34,7 +34,7 @@ struct Session {
     void load(int n) {
         slot=n;
         if(live) {
-            original.resize(0x1215);
+            original.resize(LiveSnapshotSize);
             if(access.snapshot(original.data(),original.size())) slot=original.back();
             else original.clear();
         } else original=readDisk();

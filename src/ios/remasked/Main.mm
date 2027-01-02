@@ -2868,7 +2868,37 @@ static constexpr std::array<const char*, 13> TouchControlNames{
                 }]];
             dialog.preferredAction=cancel;
             [self.presentedViewController presentViewController:dialog animated:YES completion:nil];
-        },idle);
+        },idle,[self,session](AppleSave::TextPrompt prompt){
+            NSString* title=[NSString stringWithUTF8String:prompt.title.c_str()];
+            NSString* hint=[NSString stringWithUTF8String:prompt.hint.c_str()];
+            NSString* current=[NSString stringWithUTF8String:prompt.current.c_str()];
+            const bool digitsOnly=prompt.digits_only;
+            UIAlertController* dialog=[UIAlertController alertControllerWithTitle:title
+                message:hint preferredStyle:UIAlertControllerStyleAlert];
+            [dialog addTextFieldWithConfigurationHandler:^(UITextField* field) {
+                field.text=current;
+                field.autocorrectionType=UITextAutocorrectionTypeNo;
+                field.keyboardType=digitsOnly ? UIKeyboardTypeNumberPad : UIKeyboardTypeDefault;
+                field.clearButtonMode=UITextFieldViewModeWhileEditing;
+            }];
+            [dialog addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+            NSString* okTitle=session->live ? @"Apply" : @"Done";
+            __weak UIAlertController* weakDialog=dialog;
+            [dialog addAction:[UIAlertAction actionWithTitle:okTitle style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction*){
+                    NSString* entered=weakDialog.textFields.firstObject.text ?: @"";
+                    const std::string next=entered.UTF8String ?: "";
+                    if (!prompt.validate(next)) {
+                        [self settingsNotice:hint];
+                    } else {
+                        const auto result=prompt.commit(next);
+                        if (result.Error)
+                            [self settingsNotice:[NSString stringWithUTF8String:result.Message.c_str()]];
+                    }
+                    [(ReMaskedSettingsPanel*)self.presentedViewController refreshSettings];
+                }]];
+            [self.presentedViewController presentViewController:dialog animated:YES completion:nil];
+        });
         for(auto& row:editor.Rows) if(row.Key=="Stats & meters")
             row.DynamicText=[session] {
                 return std::string(session->live?"Editing active File ":"Editing File ")+std::to_string(session->slot+1)+(session->live?". Save in game to keep edits.":". Apply changes under Save file.");
