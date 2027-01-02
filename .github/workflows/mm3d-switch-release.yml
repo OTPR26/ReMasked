@@ -17,6 +17,9 @@ jobs:
     name: Switch guards, host tests & devkitA64 compile check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     container:
       image: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
     steps:
@@ -50,7 +53,7 @@ jobs:
         run: |
           VERSION=$(python3 tools/mm3d/release_version.py)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
       - name: Apply Majora ReMasked Switch patch
         run: |
           python3 tools/mm3d/switch/apply_remasked_switch.py \
